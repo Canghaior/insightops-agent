@@ -3,9 +3,19 @@ import { isAxiosError } from 'axios'
 import { onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
-import { launchRepositoryAnalysis } from '@/api/repositoryAnalysis'
+import { appendRepositoryBatch, beginRepositoryImport, launchRepositoryAnalysis } from '@/api/repositoryAnalysis'
 import ResearchModelPicker from '@/components/ResearchModelPicker.vue'
-import { packRepository, selectRepository, type RepositorySelection } from '@/utils/repositorySource'
+import { repositoryBatches, selectRepository, type RepositorySelection } from '@/utils/repositorySource'
+
+interface Submission {
+  id: string
+  batches: ReturnType<typeof repositoryBatches>
+  started: boolean
+  exhausted: boolean
+  nextBatch: number
+  fileCount: number
+  pending?: globalThis.Blob
+}
 
 const router = useRouter()
 const selection = shallowRef<RepositorySelection | null>(null)
@@ -14,11 +24,20 @@ const modelChoice = ref('')
 const busy = ref(false)
 const message = ref('')
 const error = ref('')
-const submission = shallowRef<{ requestId: string; source: globalThis.Blob } | null>(null)
-let active = true
+const submission = shallowRef<Submission | null>(null)
+const controller = new globalThis.AbortController()
+const signal = controller.signal
 
-onBeforeUnmount(() => { active = false })
-watch([selection, focus, modelChoice], () => { submission.value = null })
+function discardSubmission() {
+  void submission.value?.batches.return(undefined).catch(() => undefined)
+  submission.value = null
+}
+
+onBeforeUnmount(() => {
+  controller.abort()
+  discardSubmission()
+})
+watch([selection, focus, modelChoice], discardSubmission)
 
 function chooseDirectory(event: globalThis.Event) {
   const input = event.target as globalThis.HTMLInputElement
@@ -39,23 +58,50 @@ async function launch() {
   busy.value = true
   error.value = ''
   try {
-    if (!submission.value) {
-      message.value = '正在整理项目文本…'
-      submission.value = { requestId: globalThis.crypto.randomUUID(), source: await packRepository(selected) }
+    message.value = '正在读取项目文件…'
+    const draft: Submission = submission.value ?? {
+      id: globalThis.crypto.randomUUID(), batches: repositoryBatches(selected), started: false,
+      exhausted: false, nextBatch: 0, fileCount: 0,
     }
-    if (!active) return
-    message.value = '正在上传快照并启动分析…'
-    const result = await launchRepositoryAnalysis({
-      ...submission.value, rootName: selected.rootName, focus: focus.value.trim(), modelChoice: modelChoice.value,
-    })
-    if (active) await router.push({ name: 'run-detail', params: { runId: result.runId } })
+    submission.value = draft
+    if (!draft.started) {
+      await beginRepositoryImport(draft.id, selected.rootName, signal)
+      draft.started = true
+    }
+    while (!signal.aborted && !draft.exhausted) {
+      if (!draft.pending) {
+        const next = await draft.batches.next().catch(reason => {
+          discardSubmission()
+          throw reason
+        })
+        if (next.done) {
+          draft.exhausted = true
+          break
+        }
+        draft.pending = next.value
+      }
+      const status = await appendRepositoryBatch(draft.id, draft.nextBatch, draft.pending, signal)
+      draft.pending = undefined
+      draft.nextBatch = status.nextBatch
+      draft.fileCount = status.fileCount
+      message.value = `已导入 ${draft.fileCount.toLocaleString()} 个文本文件，正在读取剩余文件…`
+    }
+    if (signal.aborted) return
+    if (!draft.fileCount) throw new Error('这些文件里没有可读取的 UTF-8 文本。')
+    message.value = `已导入 ${draft.fileCount.toLocaleString()} 个文本文件，正在启动分析…`
+    const result = await launchRepositoryAnalysis(draft.id, {
+      batchCount: draft.nextBatch, focus: focus.value.trim(), modelChoice: modelChoice.value,
+    }, signal)
+    if (!signal.aborted) await router.push({ name: 'run-detail', params: { runId: result.runId } })
   } catch (reason) {
+    if (signal.aborted) return
     if (isAxiosError(reason)) {
       const status = reason.response?.status
-      error.value = reason.response?.data?.message || (status === 413 ? '当前部署拒绝了过大的项目快照。'
-        : status === 503 ? '当前后台研究队列不可用。' : '未能启动分析。可以用同一项目重试。')
+      if (status === 404) discardSubmission()
+      error.value = reason.response?.data?.message || (status === 413 ? '部署拒绝了这一批项目文件。'
+        : status === 503 ? '当前后台研究队列不可用。' : '导入或启动暂时失败，点击开始整仓分析即可重试。')
     } else {
-      error.value = reason instanceof Error ? reason.message : '未能准备项目快照。'
+      error.value = reason instanceof Error ? reason.message : '无法读取项目文件。'
     }
   } finally {
     message.value = ''
@@ -80,7 +126,7 @@ async function launch() {
         <strong>{{ selection.rootName }}</strong> · {{ selection.files.length }} 个候选文件
         <span v-if="selection.ignored"> · 跳过 {{ selection.ignored }} 个文件</span>
       </p>
-      <p class="hint">导入 UTF-8 文本。会跳过常见依赖、构建产物、二进制文件、环境变量文件和密钥文件。</p>
+      <p class="hint">分批导入 UTF-8 文本。会跳过常见依赖、构建产物、二进制文件、环境变量文件和密钥文件。</p>
       <label>希望重点分析什么（选填）
         <textarea
           v-model="focus" :disabled="busy" rows="3" maxlength="1000"

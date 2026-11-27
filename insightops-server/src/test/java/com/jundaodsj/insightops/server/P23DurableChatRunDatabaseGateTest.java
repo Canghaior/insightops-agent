@@ -1,21 +1,35 @@
 package com.jundaodsj.insightops.server;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jundaodsj.insightops.conversation.application.DurableChatRunStore;
 import com.jundaodsj.insightops.identity.application.ActorContext;
+import com.jundaodsj.insightops.infrastructure.config.DeepSeekModelProperties;
+import com.jundaodsj.insightops.infrastructure.config.ResearchModelCatalog;
+import com.jundaodsj.insightops.infrastructure.persistence.JdbcChatRunStore;
 import com.jundaodsj.insightops.infrastructure.persistence.JdbcDurableChatRunStore;
 import com.jundaodsj.insightops.infrastructure.persistence.JdbcRepositoryAnalysisStore;
+import com.jundaodsj.insightops.infrastructure.persistence.JdbcRepositoryImportStore;
 import com.jundaodsj.insightops.repository.application.RepositoryAnalysisStore;
+import com.jundaodsj.insightops.repository.application.RepositoryImportStore;
+import com.jundaodsj.insightops.server.chat.DurableChatRunCoordinator;
+import com.jundaodsj.insightops.server.chat.DurableChatRunProperties;
+import com.jundaodsj.insightops.server.chat.P0ChatGuardrail;
+import com.jundaodsj.insightops.server.repository.RepositoryAnalysisService;
+import com.jundaodsj.insightops.tool.application.registry.AgentToolDefinition.AccessLevel;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.server.ResponseStatusException;
 
 import javax.sql.DataSource;
+import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.Statement;
 import java.sql.Timestamp;
@@ -26,6 +40,7 @@ import java.util.UUID;
 import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @EnabledIfEnvironmentVariable(named = "INSIGHTOPS_CHAIN_GATE", matches = "true")
 class P23DurableChatRunDatabaseGateTest {
@@ -56,7 +71,7 @@ class P23DurableChatRunDatabaseGateTest {
         var result = Flyway.configure().dataSource(dataSource).schemas(SCHEMA)
                 .defaultSchema(SCHEMA).createSchemas(true)
                 .locations("classpath:db/migration").load().migrate();
-        assertThat(result.migrationsExecuted).isEqualTo(56);
+        assertThat(result.migrationsExecuted).isEqualTo(57);
         transactions = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
     }
 
@@ -67,6 +82,70 @@ class P23DurableChatRunDatabaseGateTest {
         try (Connection connection = root.getConnection(); Statement statement = connection.createStatement()) {
             statement.execute("drop schema if exists " + SCHEMA + " cascade");
         }
+    }
+
+    @Test
+    void resumesARepositoryImportAndReadsAssembledFilesFromItsOwnedRun() {
+        JdbcClient jdbc = JdbcClient.create(dataSource);
+        var imports = new JdbcRepositoryImportStore(jdbc, new JdbcTemplate(dataSource));
+        var json = new ObjectMapper().findAndRegisterModules();
+        var properties = new DurableChatRunProperties();
+        properties.setEnabled(true);
+        var runs = new DurableChatRunCoordinator(new JdbcDurableChatRunStore(jdbc), null, properties, json);
+        var catalog = new ResearchModelCatalog(new DeepSeekModelProperties(false, "https://api.deepseek.com",
+                "deepseek-v4-flash", false, 0.2, 4096, 4, 90, 2, false), "test", "", "gpt-6.2-astra");
+        var service = new RepositoryAnalysisService(new JdbcRepositoryAnalysisStore(jdbc), imports,
+                new JdbcChatRunStore(jdbc, null, json), runs, catalog, new P0ChatGuardrail(), json);
+
+        UUID id = UUID.randomUUID();
+        String trace = "p23-import-" + id;
+        String path = "src/Warehouse.java";
+        var first = """
+                [{"path":"src/Warehouse.java","index":0,"last":false,"content":"package demo;\\nvoid re"}]
+                """.getBytes(StandardCharsets.UTF_8);
+        var second = """
+                [{"path":"src/Warehouse.java","index":1,"last":true,"content":"ceive() {}\\n"},
+                 {"path":"pom.xml","index":0,"last":true,"content":"<project/>"}]
+                """.getBytes(StandardCharsets.UTF_8);
+        var other = new ActorContext(UUID.randomUUID(), WORKSPACE);
+        try {
+            assertThat(tx(() -> service.beginImport(ACTOR, id, "warehouse")))
+                    .isEqualTo(new RepositoryAnalysisService.ImportStatus(0, 0));
+            var partial = tx(() -> service.appendBatch(ACTOR, id, 0, first));
+            assertThat(partial).isEqualTo(new RepositoryAnalysisService.ImportStatus(1, 0));
+            assertThat(tx(() -> service.appendBatch(ACTOR, id, 0, first))).isEqualTo(partial);
+            assertThatThrownBy(() -> tx(() -> service.appendBatch(ACTOR, id, 0, second)))
+                    .isInstanceOf(ResponseStatusException.class).hasMessageContaining("409");
+            assertThatThrownBy(() -> tx(() -> service.finishImport(ACTOR, false, AccessLevel.WORKSPACE_MEMBER,
+                    id, 1, "", "gpt-6.2-astra", trace)))
+                    .isInstanceOf(ResponseStatusException.class).hasMessageContaining("409");
+            assertThatThrownBy(() -> tx(() -> service.appendBatch(other, id, 1, second)))
+                    .isInstanceOf(ResponseStatusException.class).hasMessageContaining("404");
+            assertThat(tx(() -> service.appendBatch(ACTOR, id, 1, second)))
+                    .isEqualTo(new RepositoryAnalysisService.ImportStatus(2, 2));
+            var result = tx(() -> service.finishImport(ACTOR, false, AccessLevel.WORKSPACE_MEMBER,
+                    id, 2, "", "gpt-6.2-astra", trace));
+            assertThat(result.duplicate()).isFalse();
+            assertThat(tx(() -> service.finishImport(ACTOR, false, AccessLevel.WORKSPACE_MEMBER,
+                    id, 2, "", "gpt-6.2-astra", trace)))
+                    .isEqualTo(new RepositoryAnalysisService.LaunchResult(result.runId(), true));
+
+            var imported = imports.findForRun(ACTOR, result.runId(), null).orElseThrow();
+            assertThat(imports.findForRun(other, result.runId(), null)).isEmpty();
+            assertThat(imports.files(imported)).containsExactly(
+                    new RepositoryImportStore.FileHeader("pom.xml", "<project/>"),
+                    new RepositoryImportStore.FileHeader(path, null));
+            assertThat(imports.read(imported, path, 2, 3))
+                    .containsExactly(new RepositoryImportStore.Line(2, "void receive() {}", false));
+            assertThat(imports.search(imported, "RECEIVE", "src", 0))
+                    .containsExactly(new RepositoryImportStore.Match(path, 2, "void receive() {}", false));
+            assertThat(imports.search(imported, "receive", "other", 0)).isEmpty();
+            assertThat(jdbc.sql("select count(*) from repository_import_piece where import_id=:id")
+                    .param("id", id).query(Long.class).single()).isZero();
+        } finally {
+            jdbc.sql("delete from agent_run where trace_id=:trace").param("trace", trace).update();
+        }
+        assertThat(tx(() -> imports.lock(ACTOR, id))).isEmpty();
     }
 
     @Test

@@ -1,7 +1,6 @@
-const mib = 1024 * 1024
-const maxTextBytes = 32 * mib
-const maxCompressedBytes = 6 * mib
-const maxFiles = 10_000
+const maxBatchBytes = 2 * 1024 * 1024
+const maxBatchParts = 256
+const maxPartCharacters = 128 * 1024
 const maxPathLength = 400
 const excludedPaths = new Set([
   '.git', '.gradle', '.hg', '.idea', '.svn', '__pycache__', 'node_modules', 'target', 'build', 'dist',
@@ -11,6 +10,7 @@ const excludedNames = new Set(['.npmrc', '.pypirc', '.netrc', 'id_rsa', 'id_ed25
 const binaryOrKey = /\.(?:pem|key|p12|pfx|jks|keystore|class|jar|war|exe|dll|so|dylib|o|a|pdb|png|jpe?g|gif|webp|ico|bmp|pdf|zip|gz|xz|bz2|7z|rar|tar|woff2?|ttf|mp[34]|mov|webm)$/i
 
 interface RepositoryFile { path: string; file: File }
+interface FilePart { path: string; index: number; last: boolean; content: string }
 export interface RepositorySelection {
   rootName: string
   files: RepositoryFile[]
@@ -42,7 +42,6 @@ export function selectRepository(files: File[]): RepositorySelection {
   if (!files.length) throw new Error('请选择包含文件的项目根目录。')
   const selected: RepositoryFile[] = []
   let rootName = ''
-  let total = 0
   for (const file of files) {
     const [root, ...parts] = file.webkitRelativePath.split('/')
     if (!root || !validSegment(root) || root.length > 160 || !parts.length
@@ -56,36 +55,96 @@ export function selectRepository(files: File[]): RepositorySelection {
       throw new Error('项目里有超长或无法导入的文件路径。')
     }
     selected.push({ path, file })
-    total += file.size
-    if (total > maxTextBytes || selected.length > maxFiles) {
-      throw new Error('项目快照最多包含 10,000 个候选文本文件和 32 MiB 文本。')
-    }
   }
   if (!selected.length) throw new Error('目录中没有可导入的源码或其他文本文件。')
   selected.sort((a, b) => a.path < b.path ? -1 : a.path === b.path ? 0 : 1)
   return { rootName, files: selected, ignored: files.length - selected.length }
 }
 
-export async function packRepository(selection: RepositorySelection): Promise<Blob> {
-  if (typeof CompressionStream === 'undefined') {
-    throw new Error('当前浏览器不支持项目快照压缩，请用新版 Chrome 或 Edge。')
-  }
+class InvalidRepositoryText extends Error {}
+
+async function* decodeText(file: File): AsyncGenerator<string> {
+  const reader = file.stream().getReader()
   const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
-  const files: { path: string; content: string }[] = []
-  for (const { path, file } of selection.files) {
-    const bytes = await file.arrayBuffer()
-    let content: string
-    try {
-      content = decoder.decode(bytes)
-    } catch {
-      continue
+  let carriedReturn = ''
+  try {
+    while (true) {
+      const { value, done } = await reader.read()
+      let decoded: string
+      try {
+        decoded = decoder.decode(value, { stream: !done })
+      } catch {
+        throw new InvalidRepositoryText()
+      }
+      let text = carriedReturn + decoded
+      carriedReturn = ''
+      if (!done && text.endsWith('\r')) {
+        text = text.slice(0, -1)
+        carriedReturn = '\r'
+      }
+      if (text) yield text.replace(/\r\n?/g, '\n')
+      if (done) return
     }
-    if (!hasControlCharacters(content, true)) files.push({ path, content })
+  } finally {
+    await reader.cancel().catch(() => undefined)
+    reader.releaseLock()
   }
-  if (!files.length) throw new Error('这些文件里没有可读取的 UTF-8 文本。')
-  const serialized = new Blob([JSON.stringify(files)], { type: 'application/json' })
-  if (serialized.size > maxTextBytes) throw new Error('项目文本快照超过 32 MiB。')
-  const compressed = await new Response(serialized.stream().pipeThrough(new CompressionStream('gzip'))).blob()
-  if (compressed.size > maxCompressedBytes) throw new Error('项目压缩包超过 6 MiB。')
-  return compressed
+}
+
+async function* fileParts({ path, file }: RepositoryFile): AsyncGenerator<FilePart> {
+  if (file.size <= maxPartCharacters) {
+    try {
+      const bytes = await file.arrayBuffer()
+      const decoded = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+      if (!hasControlCharacters(decoded, true)) {
+        yield { path, index: 0, last: true, content: decoded.replace(/\r\n?/g, '\n') }
+      }
+    } catch (reason) {
+      if (!(reason instanceof TypeError)) throw reason
+    }
+    return
+  }
+
+  // Validate before uploading any part, so a binary or invalid UTF-8 file cannot leave an unfinished file.
+  try {
+    for await (const chunk of decodeText(file)) {
+      if (hasControlCharacters(chunk, true)) return
+    }
+  } catch (reason) {
+    if (reason instanceof InvalidRepositoryText) return
+    throw reason
+  }
+  let index = 0
+  let previous: string | undefined
+  for await (const chunk of decodeText(file)) {
+    for (let start = 0; start < chunk.length;) {
+      let end = Math.min(start + maxPartCharacters, chunk.length)
+      const code = chunk.charCodeAt(end - 1)
+      if (end < chunk.length && code >= 0xd800 && code <= 0xdbff) end--
+      if (previous !== undefined) yield { path, index: index++, last: false, content: previous }
+      previous = chunk.slice(start, end)
+      start = end
+    }
+  }
+  yield { path, index, last: true, content: previous ?? '' }
+}
+
+export async function* repositoryBatches(selection: RepositorySelection): AsyncGenerator<Blob> {
+  const encoder = new TextEncoder()
+  let entries: string[] = []
+  let batchBytes = 2
+  for (const candidate of selection.files) {
+    for await (const part of fileParts(candidate)) {
+      const serialized = JSON.stringify(part)
+      const bytes = encoder.encode(serialized).length + 1
+      if (entries.length === maxBatchParts || batchBytes + bytes > maxBatchBytes) {
+        yield new Blob(['[', entries.join(','), ']'], { type: 'application/json' })
+        entries = []
+        batchBytes = 2
+      }
+      entries.push(serialized)
+      batchBytes += bytes
+    }
+  }
+  if (entries.length) yield new Blob(['[', entries.join(','), ']'], { type: 'application/json' })
 }

@@ -17,6 +17,7 @@ import com.jundaodsj.insightops.model.application.ModelCallException;
 import com.jundaodsj.insightops.model.application.ModelUsage;
 import com.jundaodsj.insightops.model.application.StreamingChatModelGateway;
 import com.jundaodsj.insightops.repository.application.RepositoryAnalysisStore;
+import com.jundaodsj.insightops.repository.application.RepositoryImportStore;
 import com.jundaodsj.insightops.server.api.ChatStreamController.ChatSseEvent;
 import com.jundaodsj.insightops.server.api.ChatStreamController.OrchestrationSsePayload;
 import com.jundaodsj.insightops.server.repository.RepositoryAnalysisTools;
@@ -63,6 +64,7 @@ public class DurableChatRunExecutionService {
     private final DurableChatRunMetrics metrics;
     private final ObjectMapper json;
     private final RepositoryAnalysisStore repositories;
+    private final RepositoryImportStore repositoryImports;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.jundaodsj.insightops.server.workflow.AgentWorkflowFixedGraphService workflowGraphs;
@@ -80,7 +82,8 @@ public class DurableChatRunExecutionService {
             @Qualifier("durableChatAttemptExecutor") ExecutorService attemptExecutor,
             DurableChatRunMetrics metrics,
             ObjectMapper json,
-            RepositoryAnalysisStore repositories) {
+            RepositoryAnalysisStore repositories,
+            RepositoryImportStore repositoryImports) {
         this.store = store;
         this.agentLoop = agentLoop;
         this.streamingGateway = streamingGateway;
@@ -94,6 +97,7 @@ public class DurableChatRunExecutionService {
         this.metrics = metrics;
         this.json = json;
         this.repositories = repositories;
+        this.repositoryImports = repositoryImports;
     }
 
     public void execute(DurableChatRunStore.WorkLease lease) {
@@ -180,11 +184,7 @@ public class DurableChatRunExecutionService {
                         progress(lease), guard::isActive);
             }
             else {
-                var source = repositories.findSource(actor, lease.runId());
-                if (source.isEmpty() && lease.resumeCheckpointId() != null) {
-                    source = repositories.findSourceFromCheckpoint(actor, lease.resumeCheckpointId());
-                }
-                repository = source.map(files -> RepositorySnapshot.read(json, files)).orElse(null);
+                repository = openRepository(actor, lease.runId(), lease.resumeCheckpointId());
                 loopResult = agentLoop.run(new AgentLoopService.LoopRequest(
                                 lease.runId(), lease.workspaceId(), lease.ownerUserId(),
                                 lease.systemAdmin(), accessLevel, lease.contextualPrompt(),
@@ -226,6 +226,14 @@ public class DurableChatRunExecutionService {
                     lease.runId());
         }
         else metrics.leaseLost();
+    }
+
+    private RepositorySnapshot openRepository(ActorContext actor, UUID runId, UUID checkpointId) {
+        var imported = repositoryImports.findForRun(actor, runId, checkpointId);
+        if (imported.isPresent()) return RepositorySnapshot.open(repositoryImports, imported.get());
+        var legacy = repositories.findSource(actor, runId);
+        if (legacy.isEmpty() && checkpointId != null) legacy = repositories.findSourceFromCheckpoint(actor, checkpointId);
+        return legacy.map(files -> RepositorySnapshot.read(json, files)).orElse(null);
     }
 
     private Completion streamAnswer(

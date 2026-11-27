@@ -3,11 +3,14 @@ package com.jundaodsj.insightops.server.repository;
 import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jundaodsj.insightops.repository.application.RepositoryAnalysisStore.Source;
+import com.jundaodsj.insightops.repository.application.RepositoryImportStore;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -31,12 +34,26 @@ public final class RepositorySnapshot {
 
     private final String rootName;
     private final Map<String, String> files;
+    private final List<String> paths;
     private final RepositoryModuleIndex index;
+    private final StoredFiles stored;
 
-    private RepositorySnapshot(String rootName, TreeMap<String, String> files) {
+    private RepositorySnapshot(String rootName, List<String> paths, Map<String, String> files, StoredFiles stored) {
         this.rootName = rootName;
-        this.files = java.util.Collections.unmodifiableMap(files);
-        this.index = RepositoryModuleIndex.from(files);
+        this.paths = paths;
+        this.files = files;
+        this.stored = stored;
+        this.index = RepositoryModuleIndex.from(paths, files);
+    }
+
+    public static RepositorySnapshot open(RepositoryImportStore store, RepositoryImportStore.Import source) {
+        var headers = store.files(source);
+        var poms = new HashMap<String, String>();
+        var paths = headers.stream().map(RepositoryImportStore.FileHeader::path).sorted().toList();
+        for (var entry : headers) {
+            if (entry.mavenPom() != null) poms.put(entry.path(), entry.mavenPom());
+        }
+        return new RepositorySnapshot(source.rootName(), paths, poms, new StoredFiles(store, source));
     }
 
     public static RepositorySnapshot read(ObjectMapper json, Source source) {
@@ -77,15 +94,19 @@ public final class RepositorySnapshot {
         } catch (IOException exception) {
             throw new IllegalArgumentException("无法解析项目文件清单。", exception);
         }
-        return new RepositorySnapshot(root, files);
+        return new RepositorySnapshot(root, List.copyOf(files.keySet()), Collections.unmodifiableMap(files), null);
     }
 
-    private static boolean isUnsupportedText(int codePoint) {
-        return codePoint == 0 || (Character.isISOControl(codePoint) && codePoint != '\n'
+    static boolean isUnsupportedText(int codePoint) {
+        return unpairedSurrogate(codePoint) || (Character.isISOControl(codePoint) && codePoint != '\n'
                 && codePoint != '\r' && codePoint != '\t' && codePoint != '\f');
     }
 
-    private static boolean validSourcePath(String path) {
+    private static boolean unpairedSurrogate(int codePoint) {
+        return codePoint >= Character.MIN_SURROGATE && codePoint <= Character.MAX_SURROGATE;
+    }
+
+    static boolean validSourcePath(String path) {
         if (path == null || path.length() > MAX_PATH) return false;
         var segments = path.split("/", -1);
         if (Arrays.stream(segments).anyMatch(segment -> !validSegment(segment))) return false;
@@ -96,27 +117,27 @@ public final class RepositorySnapshot {
                 && !name.endsWith(".env") && (!name.startsWith(".env.") || name.endsWith(".example"));
     }
 
-    private static boolean validSegment(String segment) {
+    static boolean validSegment(String segment) {
         return segment != null && !segment.isBlank() && !segment.equals(".") && !segment.equals("..")
                 && !segment.contains("/") && !segment.contains("\\") && !segment.contains(":")
-                && segment.codePoints().noneMatch(Character::isISOControl);
+                && segment.codePoints().noneMatch(code -> Character.isISOControl(code) || unpairedSurrogate(code));
     }
 
     String rootName() { return rootName; }
 
-    int fileCount() { return files.size(); }
+    int fileCount() { return paths.size(); }
 
     Map<String, Object> initialOutline() {
         List<String> samplePaths = new ArrayList<>();
         int characters = 0;
-        for (String path : files.keySet()) {
+        for (String path : paths) {
             if (samplePaths.size() == 24 || characters + path.length() > 2_400) break;
             samplePaths.add(path);
             characters += path.length();
         }
         return Map.of("root", rootName, "fileCount", fileCount(), "moduleCount", index.modules().size(),
                 "directoriesWithManifests", index.modules().stream().limit(16).map(RepositoryModuleIndex.Module::path).toList(),
-                "samplePaths", List.copyOf(samplePaths), "sampleContainsAllPaths", samplePaths.size() == files.size());
+                "samplePaths", List.copyOf(samplePaths), "sampleContainsAllPaths", samplePaths.size() == fileCount());
     }
 
     Map<String, Object> overview(String section, int offset) {
@@ -125,18 +146,24 @@ public final class RepositorySnapshot {
             case "relationships" -> index.relationships();
             default -> throw new IllegalArgumentException("请选择 modules 或 relationships。");
         };
-        return Map.of("root", rootName, "fileCount", files.size(), "moduleCount", index.modules().size(),
+        return Map.of("root", rootName, "fileCount", fileCount(), "moduleCount", index.modules().size(),
                 "relationshipCount", index.relationships().size(), "section", section,
                 "page", page(items, offset, "modules".equals(section) ? 12 : 6));
     }
 
     Page<String> list(String prefix, int offset) {
-        return page(files.keySet().stream().filter(path -> under(path, prefix)).toList(), offset, 18);
+        return page(paths.stream().filter(path -> under(path, prefix)).toList(), offset, 18);
     }
 
     SearchPage search(String query, String prefix, int offset) {
         if (query.isBlank() || query.indexOf('\n') != -1 || query.indexOf('\r') != -1) {
             throw new IllegalArgumentException("请输入单行搜索词。");
+        }
+        if (stored != null) {
+            var matches = stored.store().search(stored.source(), query, ".".equals(prefix) ? "" : prefix, offset);
+            var hits = matches.stream().limit(10)
+                    .map(match -> new SearchHit(match.path(), match.line(), match.text(), match.partialLine())).toList();
+            return new SearchPage(hits, matches.size() > 10 ? offset + hits.size() : null);
         }
         Pattern pattern = Pattern.compile(Pattern.quote(query), Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
         var hits = new ArrayList<SearchHit>();
@@ -173,11 +200,12 @@ public final class RepositorySnapshot {
     }
 
     private FileRead readFile(String path, int startLine, int endLine, int maxCharacters) {
-        String text = files.get(path);
-        if (text == null) throw new IllegalArgumentException("该文件不在本次项目快照。");
+        if (Collections.binarySearch(paths, path) < 0) throw new IllegalArgumentException("该文件不在本次项目快照。");
         if (startLine < 1 || endLine < startLine || endLine - startLine >= 100) {
             throw new IllegalArgumentException("每次读取最多 100 行。");
         }
+        if (stored != null) return readStored(path, startLine, endLine, maxCharacters);
+        String text = files.get(path);
         var lines = text.lines().skip(startLine - 1L).iterator();
         var output = new ArrayList<SourceLine>();
         int remaining = maxCharacters;
@@ -189,6 +217,20 @@ public final class RepositorySnapshot {
             remaining -= length;
         }
         return new FileRead(path, List.copyOf(output), lines.hasNext() ? next : null);
+    }
+
+    private FileRead readStored(String path, int startLine, int endLine, int maxCharacters) {
+        var lines = stored.store().read(stored.source(), path, startLine, endLine == Integer.MAX_VALUE ? endLine : endLine + 1);
+        var output = new ArrayList<SourceLine>();
+        int remaining = maxCharacters;
+        for (var line : lines) {
+            if (line.number() > endLine || remaining == 0) return new FileRead(path, List.copyOf(output), line.number());
+            int length = Math.min(line.text().length(), Math.min(MAX_LINE_OUTPUT, remaining));
+            output.add(new SourceLine(line.number(), line.text().substring(0, length),
+                    line.partialLine() || length < line.text().length()));
+            remaining -= length;
+        }
+        return new FileRead(path, List.copyOf(output), null);
     }
 
     private static boolean under(String path, String prefix) {
@@ -203,6 +245,8 @@ public final class RepositorySnapshot {
     }
 
     private record SourceFile(String path, String content) {}
+
+    private record StoredFiles(RepositoryImportStore store, RepositoryImportStore.Import source) {}
 
     record Page<T>(List<T> items, int total, Integer nextOffset) {}
     record SearchPage(List<SearchHit> hits, Integer nextOffset) {}

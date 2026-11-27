@@ -16,17 +16,17 @@ record RepositoryModuleIndex(List<Module> modules, List<Relationship> relationsh
             "pom.xml", "package.json", "build.gradle", "build.gradle.kts", "settings.gradle",
             "settings.gradle.kts", "go.mod", "Cargo.toml", "pyproject.toml", "composer.json", "Gemfile");
 
-    static RepositoryModuleIndex from(Map<String, String> files) {
+    static RepositoryModuleIndex from(List<String> paths, Map<String, String> files) {
         var manifests = new TreeMap<String, List<String>>();
         manifests.put(".", new ArrayList<>());
-        files.keySet().forEach(path -> {
+        paths.forEach(path -> {
             String filename = path.substring(path.lastIndexOf('/') + 1);
             if (MANIFESTS.contains(filename) || filename.endsWith(".csproj")) {
                 manifests.computeIfAbsent(directory(path), key -> new ArrayList<>()).add(filename);
             }
         });
         var counts = new HashMap<String, Integer>();
-        files.keySet().forEach(path -> {
+        paths.forEach(path -> {
             String dir = directory(path);
             while (!manifests.containsKey(dir)) dir = directory(dir);
             counts.merge(dir, 1, Integer::sum);
@@ -40,10 +40,10 @@ record RepositoryModuleIndex(List<Module> modules, List<Relationship> relationsh
             String pomPath = join(module, "pom.xml");
             String coordinate = "";
             String mavenStatus = "NO_POM";
-            if (files.containsKey(pomPath)) {
+            if (entry.getValue().contains("pom.xml")) {
                 mavenStatus = "UNPARSED";
                 String xml = files.get(pomPath);
-                if (xml.length() <= 1_048_576) {
+                if (xml != null && xml.length() <= 1_048_576) {
                     try {
                         var pom = MavenPomFacts.moduleManifest(xml.getBytes(StandardCharsets.UTF_8));
                         poms.put(module, pom);

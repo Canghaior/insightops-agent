@@ -31,7 +31,7 @@ public interface RepositoryImportStore {
     List<Line> read(Import source, String path, int startLine, int endLine);
 
     record Import(UUID id, String rootName, int nextBatch, String pendingPath, int nextPart,
-                  long fileCount, UUID runId, String launchHash) {}
+                  long fileCount, UUID runId, String launchHash, UUID projectId) {}
 
     record Part(String path, int index, boolean last, String content) {}
 

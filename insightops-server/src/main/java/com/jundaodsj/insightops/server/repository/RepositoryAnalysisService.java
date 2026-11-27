@@ -78,10 +78,14 @@ public class RepositoryAnalysisService {
 
     @Transactional
     public ImportStatus beginImport(ActorContext actor, UUID id, String rootName) {
+        return beginSourceImport(actor, id, rootName, true);
+    }
+
+    ImportStatus beginSourceImport(ActorContext actor, UUID id, String rootName, boolean needsResearch) {
         if (!RepositorySnapshot.validSegment(rootName) || rootName.length() > 160) {
             throw new IllegalArgumentException("请选择有效的项目根目录。");
         }
-        requireResearchAvailable();
+        if (needsResearch) requireResearchAvailable();
         Import current = imports.begin(actor, id, rootName).orElseThrow(RepositoryAnalysisService::missingImport);
         if (!rootName.equals(current.rootName())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "所选根目录已变化，请重新选择项目。");
@@ -103,7 +107,7 @@ public class RepositoryAnalysisService {
             }
             return status(current);
         }
-        if (number != current.nextBatch() || current.runId() != null) {
+        if (number != current.nextBatch() || current.runId() != null || current.projectId() != null) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "导入批次顺序有误，请重试此次导入。");
         }
         List<Part> parts;
@@ -159,6 +163,9 @@ public class RepositoryAnalysisService {
             }
             return new LaunchResult(current.runId(), true);
         }
+        if (current.projectId() != null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "此导入已保存为项目源码，请从项目发起任务。");
+        }
         if (current.nextBatch() != batchCount || current.pendingPath() != null) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "还有文件没有传完，请继续导入。");
         }
@@ -174,7 +181,7 @@ public class RepositoryAnalysisService {
         imports.expireBefore(Instant.now().minus(Duration.ofDays(1)));
     }
 
-    private void requireResearchAvailable() {
+    void requireResearchAvailable() {
         if (!durableRuns.enabled()) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "当前没有启用后台研究队列。");
         }
@@ -183,12 +190,12 @@ public class RepositoryAnalysisService {
         }
     }
 
-    private UUID enqueue(ActorContext actor, boolean admin, AccessLevel access, String rootName, long fileCount,
+    UUID enqueue(ActorContext actor, boolean admin, AccessLevel access, String rootName, long fileCount,
             String question, String modelChoice, String traceId) {
         var selected = models.resolve(modelChoice);
         String label = "整仓分析 · " + rootName + "\n" + question;
         String prompt = guardrail.contextualUserPrompt(List.of(), label)
-                + "\n本次上传了 " + fileCount + " 个文本文件。";
+                + "\n本次分析可读取 " + fileCount + " 个文本文件。";
         Instant now = Instant.now();
         UUID runId = UUID.randomUUID();
         UUID sessionId = chatRuns.startRun(actor, runId, null, traceId, label, now, selected);
@@ -196,7 +203,7 @@ public class RepositoryAnalysisService {
         return runId;
     }
 
-    private String question(String value) {
+    String question(String value) {
         if (value == null || value.isBlank()) return DEFAULT_QUESTION;
         try {
             return guardrail.normalizeInput(value);
@@ -224,7 +231,7 @@ public class RepositoryAnalysisService {
         return new ResponseStatusException(HttpStatus.NOT_FOUND, "项目导入已失效，请重新开始。");
     }
 
-    private static String hash(byte[] bytes) {
+    static String hash(byte[] bytes) {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
         } catch (NoSuchAlgorithmException exception) {

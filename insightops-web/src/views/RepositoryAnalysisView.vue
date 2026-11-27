@@ -3,19 +3,10 @@ import { isAxiosError } from 'axios'
 import { onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
-import { appendRepositoryBatch, beginRepositoryImport, launchRepositoryAnalysis } from '@/api/repositoryAnalysis'
+import { beginRepositoryImport, launchRepositoryAnalysis } from '@/api/repositoryAnalysis'
 import ResearchModelPicker from '@/components/ResearchModelPicker.vue'
-import { repositoryBatches, selectRepository, type RepositorySelection } from '@/utils/repositorySource'
-
-interface Submission {
-  id: string
-  batches: ReturnType<typeof repositoryBatches>
-  started: boolean
-  exhausted: boolean
-  nextBatch: number
-  fileCount: number
-  pending?: globalThis.Blob
-}
+import { selectRepository, type RepositorySelection } from '@/utils/repositorySource'
+import { createRepositoryUpload, transferRepositoryUpload, type RepositoryUpload } from '@/utils/repositoryUpload'
 
 const router = useRouter()
 const selection = shallowRef<RepositorySelection | null>(null)
@@ -24,7 +15,7 @@ const modelChoice = ref('')
 const busy = ref(false)
 const message = ref('')
 const error = ref('')
-const submission = shallowRef<Submission | null>(null)
+const submission = shallowRef<RepositoryUpload | null>(null)
 const controller = new globalThis.AbortController()
 const signal = controller.signal
 
@@ -59,35 +50,12 @@ async function launch() {
   error.value = ''
   try {
     message.value = '正在读取项目文件…'
-    const draft: Submission = submission.value ?? {
-      id: globalThis.crypto.randomUUID(), batches: repositoryBatches(selected), started: false,
-      exhausted: false, nextBatch: 0, fileCount: 0,
-    }
+    const draft = submission.value ?? createRepositoryUpload(selected)
     submission.value = draft
-    if (!draft.started) {
-      await beginRepositoryImport(draft.id, selected.rootName, signal)
-      draft.started = true
-    }
-    while (!signal.aborted && !draft.exhausted) {
-      if (!draft.pending) {
-        const next = await draft.batches.next().catch(reason => {
-          discardSubmission()
-          throw reason
-        })
-        if (next.done) {
-          draft.exhausted = true
-          break
-        }
-        draft.pending = next.value
-      }
-      const status = await appendRepositoryBatch(draft.id, draft.nextBatch, draft.pending, signal)
-      draft.pending = undefined
-      draft.nextBatch = status.nextBatch
-      draft.fileCount = status.fileCount
-      message.value = `已导入 ${draft.fileCount.toLocaleString()} 个文本文件，正在读取剩余文件…`
-    }
+    await transferRepositoryUpload(draft, beginRepositoryImport, signal, fileCount => {
+      message.value = `已导入 ${fileCount.toLocaleString()} 个文本文件，正在读取剩余文件…`
+    })
     if (signal.aborted) return
-    if (!draft.fileCount) throw new Error('这些文件里没有可读取的 UTF-8 文本。')
     message.value = `已导入 ${draft.fileCount.toLocaleString()} 个文本文件，正在启动分析…`
     const result = await launchRepositoryAnalysis(draft.id, {
       batchCount: draft.nextBatch, focus: focus.value.trim(), modelChoice: modelChoice.value,
@@ -95,6 +63,7 @@ async function launch() {
     if (!signal.aborted) await router.push({ name: 'run-detail', params: { runId: result.runId } })
   } catch (reason) {
     if (signal.aborted) return
+    if (submission.value?.readFailed) discardSubmission()
     if (isAxiosError(reason)) {
       const status = reason.response?.status
       if (status === 404) discardSubmission()

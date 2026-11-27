@@ -84,6 +84,8 @@ public class PublicAccountDeletionRepository {
         UUID workspaceId = personalWorkspaceIncludingDeleted(userId)
                 .orElseThrow(() -> new IllegalStateException("Public personal workspace is missing"));
         jdbc.sql("delete from auth_session where user_id=:userId").param("userId", userId).update();
+        jdbc.sql("delete from repository_project where owner_user_id=:userId").param("userId", userId).update();
+        jdbc.sql("delete from repository_import where owner_user_id=:userId").param("userId", userId).update();
         jdbc.sql("delete from agent_run where owner_user_id=:userId").param("userId", userId).update();
         jdbc.sql("delete from conversation_session where owner_user_id=:userId").param("userId", userId).update();
         jdbc.sql("delete from user_memory where user_id=:userId").param("userId", userId).update();

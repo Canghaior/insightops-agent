@@ -16,6 +16,7 @@ const unreadUpdates = ref(0)
 const unreadNotifications = ref(0)
 const navigation = [
   { path: '/', label: '工作台', icon: DataAnalysis, routes: ['/'] },
+  { path: '/source-projects', label: '源码项目', icon: FolderOpened, routes: ['/source-projects'] },
   { path: '/projects', label: '我的项目', icon: FolderOpened, routes: ['/projects', '/knowledge-files'] },
   { path: '/updates', label: '更新与提醒', icon: Bell, routes: ['/updates', '/watch-rules', '/intelligence', '/digests'] },
   { path: '/upgrade-assessment', label: '研究', icon: ChatDotRound, routes: ['/upgrade-assessment', '/business-systems', '/repository-analysis', '/chat', '/runs', '/agent-workflows'] },

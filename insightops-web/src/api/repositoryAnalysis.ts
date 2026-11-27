@@ -1,6 +1,6 @@
 import { apiClient } from './client'
 
-interface ImportStatus { nextBatch: number; fileCount: number }
+export interface ImportStatus { nextBatch: number; fileCount: number }
 
 function importUrl(id: string) {
   return `/repository-analyses/imports/${id}`

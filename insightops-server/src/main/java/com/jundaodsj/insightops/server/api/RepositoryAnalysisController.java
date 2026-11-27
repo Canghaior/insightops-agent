@@ -92,7 +92,7 @@ public class RepositoryAnalysisController {
         }
     }
 
-    private static AccessLevel access(boolean admin, String role) {
+    static AccessLevel access(boolean admin, String role) {
         return admin ? AccessLevel.SYSTEM_ADMIN : "OWNER".equals(role)
                 ? AccessLevel.WORKSPACE_OWNER : AccessLevel.WORKSPACE_MEMBER;
     }

@@ -1,0 +1,94 @@
+import { isAxiosError } from 'axios'
+
+import { apiClient } from './client'
+import type { ImportStatus } from './repositoryAnalysis'
+
+export interface SourceProject {
+  id: string
+  name: string
+  rootName: string
+  version: number
+  fileCount: number
+  importedAt: string
+}
+
+export interface SavedRepositoryImport {
+  id: string
+  runId: string
+  rootName: string
+  fileCount: number
+  importedAt: string
+}
+
+export interface SourceProjectTask {
+  runId: string
+  question: string
+  status: string
+  version: number
+  createdAt: string
+}
+
+export interface SourceProjectDetail {
+  project: SourceProject
+  tasks: SourceProjectTask[]
+  hasMore: boolean
+}
+
+export interface ProjectTaskRequest {
+  requestId: string
+  version: number
+  focus: string
+  modelChoice: string
+}
+
+const base = '/repository-projects'
+
+export async function listSourceProjects() {
+  const response = await apiClient.get<{ data: SourceProject[] }>(base)
+  return response.data.data
+}
+
+export async function listSavedRepositoryImports() {
+  const response = await apiClient.get<{ data: SavedRepositoryImport[] }>(base + '/imports')
+  return response.data.data
+}
+
+export async function createSourceProject(importId: string, name: string) {
+  const response = await apiClient.post<{ data: SourceProject }>(base, { importId, name })
+  return response.data.data
+}
+
+export async function getSourceProject(id: string, page: number) {
+  const response = await apiClient.get<{ data: SourceProjectDetail }>(base + '/' + id, { params: { page } })
+  return response.data.data
+}
+
+export async function launchSourceProjectTask(id: string, input: ProjectTaskRequest) {
+  const response = await apiClient.post<{ data: { runId: string; duplicate: boolean } }>(
+    base + '/' + id + '/tasks', input,
+  )
+  return response.data.data
+}
+
+function importPath(id: string, importId: string) {
+  return base + '/' + id + '/imports/' + importId
+}
+
+export async function beginSourceProjectUpdate(id: string, importId: string, rootName: string, signal: AbortSignal) {
+  const response = await apiClient.post<{ data: ImportStatus }>(importPath(id, importId), { rootName }, { signal })
+  return response.data.data
+}
+
+export async function publishSourceProjectUpdate(
+  id: string, importId: string, batchCount: number, baseVersion: number, signal: AbortSignal,
+) {
+  const response = await apiClient.post<{ data: SourceProject }>(
+    importPath(id, importId) + '/publish', { batchCount, baseVersion }, { signal },
+  )
+  return response.data.data
+}
+
+export function sourceProjectError(reason: unknown, fallback: string) {
+  if (isAxiosError(reason)) return reason.response?.data?.message || fallback
+  return reason instanceof Error ? reason.message : fallback
+}

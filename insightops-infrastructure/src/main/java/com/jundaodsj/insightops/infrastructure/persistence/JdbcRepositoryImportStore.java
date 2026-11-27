@@ -17,7 +17,7 @@ import java.util.UUID;
 @Repository
 public class JdbcRepositoryImportStore implements RepositoryImportStore {
     private static final String COLUMNS =
-            "id,root_name,next_batch,pending_path,next_part,file_count,run_id,launch_hash";
+            "id,root_name,next_batch,pending_path,next_part,file_count,run_id,launch_hash,project_id";
     private static final String OWNED = "workspace_id=:workspace and owner_user_id=:owner";
     private final JdbcClient jdbc;
     private final JdbcTemplate batches;
@@ -93,13 +93,17 @@ public class JdbcRepositoryImportStore implements RepositoryImportStore {
 
     @Override
     public void expireBefore(Instant cutoff) {
-        jdbc.sql("delete from repository_import where run_id is null and updated_at < :cutoff")
+        jdbc.sql("delete from repository_import where run_id is null and project_id is null and updated_at < :cutoff")
                 .param("cutoff", Timestamp.from(cutoff)).update();
     }
 
     @Override
     public Optional<Import> findForRun(ActorContext actor, UUID runId, UUID checkpointId) {
-        var direct = scoped("select " + COLUMNS + " from repository_import where run_id=:run and " + OWNED, actor)
+        var direct = scoped("""
+                select %s from repository_import where %s and (
+                    run_id=:run or id in (select import_id from repository_project_run where run_id=:run)
+                )
+                """.formatted(COLUMNS, OWNED), actor)
                 .param("run", runId).query(JdbcRepositoryImportStore::readImport).optional();
         if (direct.isPresent() || checkpointId == null) return direct;
         return scoped("""
@@ -109,7 +113,10 @@ public class JdbcRepositoryImportStore implements RepositoryImportStore {
                     select c.run_id from agent_plan_checkpoint c join lineage l on l.run_id=c.resumed_run_id
                     where c.workspace_id=:workspace and c.user_id=:owner
                 )
-                select %s from repository_import where run_id in (select run_id from lineage) and %s
+                select %s from repository_import where %s and (
+                    run_id in (select run_id from lineage)
+                    or id in (select import_id from repository_project_run where run_id in (select run_id from lineage))
+                )
                 """.formatted(COLUMNS, OWNED), actor).param("checkpoint", checkpointId)
                 .query(JdbcRepositoryImportStore::readImport).optional();
     }
@@ -117,11 +124,14 @@ public class JdbcRepositoryImportStore implements RepositoryImportStore {
     @Override
     public Optional<Import> findInSession(ActorContext actor, UUID sessionId) {
         return scoped("""
-                select %s from repository_import
-                where %s and run_id in (
+                with session_runs as (
                     select r.id from agent_run r join conversation_session c on c.id = r.session_id
                     where c.id = :session and c.workspace_id = :workspace and c.owner_user_id = :owner
                       and r.workspace_id = :workspace and r.owner_user_id = :owner
+                )
+                select %s from repository_import where %s and (
+                    run_id in (select id from session_runs)
+                    or id in (select import_id from repository_project_run where run_id in (select id from session_runs))
                 )
                 order by updated_at desc, id desc limit 1
                 """.formatted(COLUMNS, OWNED), actor).param("session", sessionId)
@@ -180,6 +190,6 @@ public class JdbcRepositoryImportStore implements RepositoryImportStore {
     private static Import readImport(ResultSet rs, int row) throws SQLException {
         return new Import(rs.getObject("id", UUID.class), rs.getString("root_name"), rs.getInt("next_batch"),
                 rs.getString("pending_path"), rs.getInt("next_part"), rs.getLong("file_count"),
-                rs.getObject("run_id", UUID.class), rs.getString("launch_hash"));
+                rs.getObject("run_id", UUID.class), rs.getString("launch_hash"), rs.getObject("project_id", UUID.class));
     }
 }

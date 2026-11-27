@@ -14,6 +14,8 @@ public interface RepositoryAnalysisStore {
 
     Optional<Source> findSourceFromCheckpoint(ActorContext actor, UUID checkpointId);
 
+    Optional<Source> findInSession(ActorContext actor, UUID sessionId);
+
     record Receipt(UUID runId, String requestHash) {}
 
     record Source(String rootName, byte[] compressedFiles) {}

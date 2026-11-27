@@ -115,6 +115,20 @@ public class JdbcRepositoryImportStore implements RepositoryImportStore {
     }
 
     @Override
+    public Optional<Import> findInSession(ActorContext actor, UUID sessionId) {
+        return scoped("""
+                select %s from repository_import
+                where %s and run_id in (
+                    select r.id from agent_run r join conversation_session c on c.id = r.session_id
+                    where c.id = :session and c.workspace_id = :workspace and c.owner_user_id = :owner
+                      and r.workspace_id = :workspace and r.owner_user_id = :owner
+                )
+                order by updated_at desc, id desc limit 1
+                """.formatted(COLUMNS, OWNED), actor).param("session", sessionId)
+                .query(JdbcRepositoryImportStore::readImport).optional();
+    }
+
+    @Override
     public List<FileHeader> files(Import source) {
         return jdbc.sql("""
                 select path, case when path='pom.xml' or right(path,8)='/pom.xml'

@@ -791,7 +791,7 @@ public class ChatStreamController {
 
     public record ChatStreamRequest(
             @NotBlank(message = "message must not be blank")
-            @Size(max = 4000, message = "message must not exceed 4000 characters")
+            @Size(max = P0ChatGuardrail.MAX_INPUT_CHARACTERS, message = "message must not exceed {max} characters")
             String message,
             UUID sessionId,
             UUID resumeCheckpointId, @Size(max = 80) String modelChoice) {

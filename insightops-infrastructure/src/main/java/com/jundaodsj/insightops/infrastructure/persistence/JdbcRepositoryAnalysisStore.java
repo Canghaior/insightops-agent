@@ -66,6 +66,21 @@ public class JdbcRepositoryAnalysisStore implements RepositoryAnalysisStore {
                 .optional();
     }
 
+    @Override
+    public Optional<Source> findInSession(ActorContext actor, UUID sessionId) {
+        return scoped("""
+                select s.root_name,s.compressed_files from repository_analysis s
+                join agent_run r on r.id=s.run_id
+                join conversation_session c on c.id=r.session_id
+                where c.id=:session and s.workspace_id=:workspace and s.owner_user_id=:owner
+                  and r.workspace_id=s.workspace_id and r.owner_user_id=s.owner_user_id
+                  and c.workspace_id=s.workspace_id and c.owner_user_id=s.owner_user_id
+                order by r.created_at desc, r.id desc limit 1
+                """, actor).param("session", sessionId)
+                .query((rs, i) -> new Source(rs.getString("root_name"), rs.getBytes("compressed_files")))
+                .optional();
+    }
+
     private JdbcClient.StatementSpec scoped(String sql, ActorContext actor) {
         return jdbc.sql(sql).param("workspace", actor.workspaceId()).param("owner", actor.userId());
     }

@@ -132,6 +132,11 @@ class P23DurableChatRunDatabaseGateTest {
 
             var imported = imports.findForRun(ACTOR, result.runId(), null).orElseThrow();
             assertThat(imports.findForRun(other, result.runId(), null)).isEmpty();
+            UUID session = jdbc.sql("select session_id from agent_run where id=:run")
+                    .param("run", result.runId()).query(UUID.class).single();
+            assertThat(imports.findInSession(ACTOR, session)).contains(imported);
+            assertThat(imports.findInSession(other, session)).isEmpty();
+            assertThat(imports.findInSession(ACTOR, UUID.randomUUID())).isEmpty();
             assertThat(imports.files(imported)).containsExactly(
                     new RepositoryImportStore.FileHeader("pom.xml", "<project/>"),
                     new RepositoryImportStore.FileHeader(path, null));
@@ -246,8 +251,10 @@ class P23DurableChatRunDatabaseGateTest {
                 .contains(new RepositoryAnalysisStore.Receipt(runId, digest));
         assertThat(repositories.findSourceFromCheckpoint(ACTOR, checkpointId).orElseThrow().compressedFiles())
                 .isEqualTo(uploaded);
+        assertThat(repositories.findInSession(ACTOR, sessionId).orElseThrow().compressedFiles()).isEqualTo(uploaded);
         var otherUser = new ActorContext(UUID.randomUUID(), WORKSPACE);
         assertThat(repositories.findSource(otherUser, runId)).isEmpty();
+        assertThat(repositories.findInSession(otherUser, sessionId)).isEmpty();
         assertThat(repositories.findSourceFromCheckpoint(otherUser, checkpointId)).isEmpty();
 
         Instant takeoverAt = started.plusSeconds(31);

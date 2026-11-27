@@ -22,6 +22,8 @@ public interface RepositoryImportStore {
 
     Optional<Import> findForRun(ActorContext actor, UUID runId, UUID checkpointId);
 
+    Optional<Import> findInSession(ActorContext actor, UUID sessionId);
+
     List<FileHeader> files(Import source);
 
     List<Match> search(Import source, String query, String prefix, int offset, int limit);

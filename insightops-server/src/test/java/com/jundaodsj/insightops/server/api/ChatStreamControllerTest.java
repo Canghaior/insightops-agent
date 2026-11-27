@@ -15,6 +15,7 @@ import com.jundaodsj.insightops.server.chat.KnowledgeRagService;
 import com.jundaodsj.insightops.server.chat.P0ChatGuardrail;
 import com.jundaodsj.insightops.server.chat.ReleaseToolService;
 import com.jundaodsj.insightops.server.auth.CurrentAccount;
+import jakarta.validation.Validation;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.web.server.ResponseStatusException;
@@ -39,6 +40,16 @@ class ChatStreamControllerTest {
     private static final ActorContext ACTOR = new ActorContext(
             UUID.fromString("00000000-0000-0000-0000-000000000101"),
             UUID.fromString("00000000-0000-0000-0000-000000000001"));
+
+    @Test
+    void requestValidationUsesTheConfiguredResearchQuestionLimit() {
+        try (var factory = Validation.buildDefaultValidatorFactory()) {
+            var validator = factory.getValidator();
+            int limit = P0ChatGuardrail.MAX_INPUT_CHARACTERS;
+            assertThat(validator.validate(new ChatStreamController.ChatStreamRequest("a".repeat(limit)))).isEmpty();
+            assertThat(validator.validate(new ChatStreamController.ChatStreamRequest("a".repeat(limit + 1)))).hasSize(1);
+        }
+    }
 
     @Test
     void shouldRejectUnsafeInputBeforeCreatingARun() {

@@ -184,7 +184,7 @@ public class DurableChatRunExecutionService {
                         progress(lease), guard::isActive);
             }
             else {
-                repository = openRepository(actor, lease.runId(), lease.resumeCheckpointId());
+                repository = openRepository(actor, lease);
                 loopResult = agentLoop.run(new AgentLoopService.LoopRequest(
                                 lease.runId(), lease.workspaceId(), lease.ownerUserId(),
                                 lease.systemAdmin(), accessLevel, lease.contextualPrompt(),
@@ -228,12 +228,19 @@ public class DurableChatRunExecutionService {
         else metrics.leaseLost();
     }
 
-    private RepositorySnapshot openRepository(ActorContext actor, UUID runId, UUID checkpointId) {
-        var imported = repositoryImports.findForRun(actor, runId, checkpointId);
+    private RepositorySnapshot openRepository(ActorContext actor, DurableChatRunStore.WorkLease lease) {
+        var imported = repositoryImports.findForRun(actor, lease.runId(), lease.resumeCheckpointId());
         if (imported.isPresent()) return RepositorySnapshot.open(repositoryImports, imported.get());
-        var legacy = repositories.findSource(actor, runId);
-        if (legacy.isEmpty() && checkpointId != null) legacy = repositories.findSourceFromCheckpoint(actor, checkpointId);
-        return legacy.map(files -> RepositorySnapshot.read(json, files)).orElse(null);
+        var legacy = repositories.findSource(actor, lease.runId());
+        if (legacy.isEmpty() && lease.resumeCheckpointId() != null) {
+            legacy = repositories.findSourceFromCheckpoint(actor, lease.resumeCheckpointId());
+        }
+        if (legacy.isPresent()) return RepositorySnapshot.read(json, legacy.get());
+        if (lease.sessionId() == null) return null;
+        var sessionImport = repositoryImports.findInSession(actor, lease.sessionId());
+        if (sessionImport.isPresent()) return RepositorySnapshot.open(repositoryImports, sessionImport.get());
+        return repositories.findInSession(actor, lease.sessionId())
+                .map(files -> RepositorySnapshot.read(json, files)).orElse(null);
     }
 
     private Completion streamAnswer(

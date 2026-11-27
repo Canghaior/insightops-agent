@@ -71,7 +71,7 @@ class P23DurableChatRunDatabaseGateTest {
         var result = Flyway.configure().dataSource(dataSource).schemas(SCHEMA)
                 .defaultSchema(SCHEMA).createSchemas(true)
                 .locations("classpath:db/migration").load().migrate();
-        assertThat(result.migrationsExecuted).isEqualTo(57);
+        assertThat(result.migrationsExecuted).isEqualTo(58);
         transactions = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
     }
 
@@ -137,9 +137,9 @@ class P23DurableChatRunDatabaseGateTest {
                     new RepositoryImportStore.FileHeader(path, null));
             assertThat(imports.read(imported, path, 2, 3))
                     .containsExactly(new RepositoryImportStore.Line(2, "void receive() {}", false));
-            assertThat(imports.search(imported, "RECEIVE", "src", 0))
+            assertThat(imports.search(imported, "RECEIVE", "src", 0, 33))
                     .containsExactly(new RepositoryImportStore.Match(path, 2, "void receive() {}", false));
-            assertThat(imports.search(imported, "receive", "other", 0)).isEmpty();
+            assertThat(imports.search(imported, "receive", "other", 0, 33)).isEmpty();
             assertThat(jdbc.sql("select count(*) from repository_import_piece where import_id=:id")
                     .param("id", id).query(Long.class).single()).isZero();
         } finally {

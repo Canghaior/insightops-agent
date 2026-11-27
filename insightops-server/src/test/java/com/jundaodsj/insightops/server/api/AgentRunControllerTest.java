@@ -99,6 +99,12 @@ class AgentRunControllerTest {
             return missing ? Optional.empty() : Optional.of(detail());
         }
 
+        @Override
+        public Optional<String> repositoryEvidence(ActorContext actor, UUID runId, UUID toolCallId, int fileIndex) {
+            assertThat(actor).isEqualTo(ACTOR);
+            return Optional.empty();
+        }
+
         private static RunSummary summary() {
             return new RunSummary(
                     RUN_ID, UUID.randomUUID(), "trace-runs", "SUCCEEDED", "question",

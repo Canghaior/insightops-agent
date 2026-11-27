@@ -129,7 +129,7 @@ async function launch() {
       <p class="hint">分批导入 UTF-8 文本。会跳过常见依赖、构建产物、运行日志、二进制文件、环境变量文件和密钥文件。</p>
       <label>希望重点分析什么（选填）
         <textarea
-          v-model="focus" :disabled="busy" rows="3" maxlength="1000"
+          v-model="focus" :disabled="busy" rows="3" maxlength="32000"
           placeholder="例如：从下单入口追踪到库存扣减，列出经过的模块、方法和源码位置。"
         />
       </label>

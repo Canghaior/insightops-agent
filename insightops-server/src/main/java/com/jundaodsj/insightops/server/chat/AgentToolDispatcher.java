@@ -158,7 +158,7 @@ public class AgentToolDispatcher {
                                 mcp(context, arguments, session);
                         case RepositoryAnalysisTools.OVERVIEW, RepositoryAnalysisTools.LIST_FILES,
                                 RepositoryAnalysisTools.SEARCH, RepositoryAnalysisTools.READ_FILES ->
-                                repository(context.repository(), toolName, arguments, session);
+                                repository(context.repository(), context.runId(), toolName, arguments, session);
                         default -> throw new DispatchException("TOOL_NOT_ALLOWED");
                     });
             session.succeed(result.observation());
@@ -199,12 +199,14 @@ public class AgentToolDispatcher {
         metrics.duration(toolName, java.time.Duration.between(startedAt, Instant.now()));
     }
 
-    private ExecutionResult repository(RepositorySnapshot snapshot, String toolName, Map<String, Object> arguments,
+    private ExecutionResult repository(RepositorySnapshot snapshot, UUID runId, String toolName, Map<String, Object> arguments,
             RegisteredToolExecutionService.Session session) {
         try {
             var observation = RepositoryAnalysisTools.execute(snapshot, toolName, arguments);
+            var citations = RepositoryAnalysisTools.READ_FILES.equals(toolName)
+                    ? RepositoryAnalysisTools.readCitations(snapshot, runId, session.toolCallId(), observation) : List.<ChatCitation>of();
             return new ExecutionResult(session.toolCallId(), toolName, observation, "",
-                    List.of(), List.of(), 1, "repository-snapshot");
+                    citations.stream().map(ChatCitation::url).toList(), citations, 1, "repository-snapshot");
         } catch (IllegalArgumentException exception) {
             throw new DispatchException("REPOSITORY_TOOL_INPUT_INVALID", exception);
         }

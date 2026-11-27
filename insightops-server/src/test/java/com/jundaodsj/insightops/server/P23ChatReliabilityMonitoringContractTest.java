@@ -106,7 +106,7 @@ class P23ChatReliabilityMonitoringContractTest {
         assertThat(chatQueue.get("heartbeat-seconds").toString())
                 .isEqualTo("${AGENT_CHAT_QUEUE_HEARTBEAT_SECONDS:5}");
         assertThat(chatQueue.get("run-timeout-seconds").toString())
-                .isEqualTo("${AGENT_CHAT_QUEUE_RUN_TIMEOUT_SECONDS:${AGENT_RUN_TIMEOUT_SECONDS:90}}");
+                .isEqualTo("${AGENT_CHAT_QUEUE_RUN_TIMEOUT_SECONDS:${AGENT_RUN_TIMEOUT_SECONDS:900}}");
         assertThat(map(insightops, "report")).doesNotContainKey("snapshot-interval-ms");
     }
 

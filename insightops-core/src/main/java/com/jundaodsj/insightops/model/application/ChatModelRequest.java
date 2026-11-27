@@ -20,8 +20,9 @@ public record ChatModelRequest(
         if (temperature < 0.0 || temperature > 2.0) {
             throw new IllegalArgumentException("temperature must be between 0 and 2");
         }
-        if (maxOutputTokens < 1 || maxOutputTokens > 8192) {
-            throw new IllegalArgumentException("maxOutputTokens must be between 1 and 8192");
+        int maximum = researchModel != null && "openai".equals(researchModel.provider()) ? 128_000 : 8_192;
+        if (maxOutputTokens < 1 || maxOutputTokens > maximum) {
+            throw new IllegalArgumentException("maxOutputTokens must be between 1 and " + maximum);
         }
     }
 }

@@ -24,7 +24,7 @@ public interface RepositoryImportStore {
 
     List<FileHeader> files(Import source);
 
-    List<Match> search(Import source, String query, String prefix, int offset);
+    List<Match> search(Import source, String query, String prefix, int offset, int limit);
 
     List<Line> read(Import source, String path, int startLine, int endLine);
 

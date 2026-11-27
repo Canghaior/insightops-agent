@@ -10,10 +10,14 @@ import java.math.BigDecimal;
 public class AgentOrchestrationProperties {
 
     private boolean enabled = true;
-    private int maxNodes = 12;
-    private int maxParallelism = 3;
-    private long maxModelTokens = 16_000;
-    private BigDecimal maxEstimatedCostCny = new BigDecimal("0.500000");
+    private int maxNodes = 64;
+    private int maxParallelism = 6;
+    private long maxModelTokens = 600_000;
+    private BigDecimal maxEstimatedCostCny = new BigDecimal("36.000000");
+    private int planningOutputTokens = 8_192;
+    private int answerOutputTokens = 32_768;
+    private int maxObservationCharacters = 128_000;
+    private int maxContextCharacters = 480_000;
 
     public boolean isEnabled() { return enabled; }
     public void setEnabled(boolean enabled) { this.enabled = enabled; }
@@ -27,4 +31,12 @@ public class AgentOrchestrationProperties {
     public void setMaxEstimatedCostCny(BigDecimal maxEstimatedCostCny) {
         this.maxEstimatedCostCny = maxEstimatedCostCny;
     }
+    public int getPlanningOutputTokens() { return planningOutputTokens; }
+    public void setPlanningOutputTokens(int value) { planningOutputTokens = value; }
+    public int getAnswerOutputTokens() { return answerOutputTokens; }
+    public void setAnswerOutputTokens(int value) { answerOutputTokens = value; }
+    public int getMaxObservationCharacters() { return maxObservationCharacters; }
+    public void setMaxObservationCharacters(int value) { maxObservationCharacters = value; }
+    public int getMaxContextCharacters() { return maxContextCharacters; }
+    public void setMaxContextCharacters(int value) { maxContextCharacters = value; }
 }

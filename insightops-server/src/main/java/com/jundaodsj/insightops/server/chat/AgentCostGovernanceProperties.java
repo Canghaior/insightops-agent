@@ -10,10 +10,10 @@ import java.math.BigDecimal;
 public class AgentCostGovernanceProperties {
 
     private boolean enabled = true;
-    private long dailyTokenLimit = 500_000;
-    private BigDecimal dailyCostLimitCny = new BigDecimal("20.000000");
-    private long monthlyTokenLimit = 10_000_000;
-    private BigDecimal monthlyCostLimitCny = new BigDecimal("300.000000");
+    private long dailyTokenLimit = 5_000_000;
+    private BigDecimal dailyCostLimitCny = new BigDecimal("120.000000");
+    private long monthlyTokenLimit = 80_000_000;
+    private BigDecimal monthlyCostLimitCny = new BigDecimal("2000.000000");
     private int maxConcurrentRuns = 5;
     private int warningPercent = 80;
     private boolean hardLimitEnabled = true;

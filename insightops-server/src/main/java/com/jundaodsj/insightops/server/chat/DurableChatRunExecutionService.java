@@ -244,9 +244,10 @@ public class DurableChatRunExecutionService {
             String userPrompt,
             ModelUsage planningUsage, ResearchModel model) {
         CompletableFuture<ChatStreamEvent> terminal = new CompletableFuture<>();
+        int outputTokens = model == null ? modelProperties.maxOutputTokens() : agentLoop.answerOutputTokens(model);
         ChatStreamSession session = streamingGateway.stream(
                 new ChatModelRequest(systemPrompt, userPrompt,
-                        modelProperties.temperature(), modelProperties.maxOutputTokens(), model),
+                        modelProperties.temperature(), outputTokens, model),
                 new ChatStreamListener() {
                     @Override
                     public void onEvent(ChatStreamEvent event) {

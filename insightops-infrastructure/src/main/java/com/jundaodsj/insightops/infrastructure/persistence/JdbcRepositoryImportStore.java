@@ -125,7 +125,7 @@ public class JdbcRepositoryImportStore implements RepositoryImportStore {
     }
 
     @Override
-    public List<Match> search(Import source, String query, String prefix, int offset) {
+    public List<Match> search(Import source, String query, String prefix, int offset, int limit) {
         String directory = prefix.endsWith("/") ? prefix : prefix + "/";
         return jdbc.sql("""
                 select f.path, l.number,
@@ -138,9 +138,9 @@ public class JdbcRepositoryImportStore implements RepositoryImportStore {
                 ) f
                 cross join lateral regexp_split_to_table(f.content,chr(10)) with ordinality as l(text,number)
                 cross join lateral (select strpos(lower(l.text),lower(:query)) as position) m
-                where m.position>0 order by f.path,l.number offset :offset limit 11
+                where m.position>0 order by f.path,l.number offset :offset limit :limit
                 """).param("id", source.id()).param("query", query).param("prefix", prefix)
-                .param("directory", directory).param("offset", offset)
+                .param("directory", directory).param("offset", offset).param("limit", limit)
                 .query((rs, i) -> new Match(rs.getString("path"), rs.getInt("number"), rs.getString("snippet"),
                         rs.getBoolean("partial"))).list();
     }
@@ -148,7 +148,7 @@ public class JdbcRepositoryImportStore implements RepositoryImportStore {
     @Override
     public List<Line> read(Import source, String path, int startLine, int endLine) {
         return jdbc.sql("""
-                select l.number,left(l.text,900) as text,char_length(l.text)>900 as partial
+                select l.number,left(l.text,1800) as text,char_length(l.text)>1800 as partial
                 from repository_import_file f
                 cross join lateral regexp_split_to_table(
                     case when right(f.content,1)=chr(10) then left(f.content,-1) else f.content end,chr(10)

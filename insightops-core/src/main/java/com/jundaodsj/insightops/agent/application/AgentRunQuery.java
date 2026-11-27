@@ -16,6 +16,8 @@ public interface AgentRunQuery {
 
     Optional<RunDetail> findRun(ActorContext actor, UUID runId);
 
+    Optional<String> repositoryEvidence(ActorContext actor, UUID runId, UUID toolCallId, int fileIndex);
+
     record RunPage(
             List<RunSummary> items,
             long total,

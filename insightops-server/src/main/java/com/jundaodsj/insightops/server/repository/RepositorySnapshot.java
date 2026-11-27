@@ -24,8 +24,11 @@ public final class RepositorySnapshot {
     public static final int MAX_JSON_BYTES = 32 * 1024 * 1024;
     public static final int MAX_FILES = 10_000;
     static final int MAX_PATH = 400;
-    private static final int MAX_LINE_OUTPUT = 900;
-    private static final int MAX_READ_CHARACTERS = 4_000;
+    static final int MAX_READ_FILES = 12;
+    static final int MAX_READ_LINES = 600;
+    private static final int MAX_LINE_OUTPUT = 1_800;
+    private static final int MAX_READ_CHARACTERS = 32_000;
+    private static final int SEARCH_PAGE_SIZE = 32;
     private static final Set<String> EXCLUDED_DIRECTORIES = Set.of(
             ".git", ".gradle", ".hg", ".idea", ".svn", "__pycache__", "node_modules", "target", "build", "dist",
             ".next", ".venv", "coverage", ".ds_store");
@@ -131,12 +134,12 @@ public final class RepositorySnapshot {
         List<String> samplePaths = new ArrayList<>();
         int characters = 0;
         for (String path : paths) {
-            if (samplePaths.size() == 24 || characters + path.length() > 2_400) break;
+            if (samplePaths.size() == 64 || characters + path.length() > 9_600) break;
             samplePaths.add(path);
             characters += path.length();
         }
         return Map.of("root", rootName, "fileCount", fileCount(), "moduleCount", index.modules().size(),
-                "directoriesWithManifests", index.modules().stream().limit(16).map(RepositoryModuleIndex.Module::path).toList(),
+                "directoriesWithManifests", index.modules().stream().limit(32).map(RepositoryModuleIndex.Module::path).toList(),
                 "samplePaths", List.copyOf(samplePaths), "sampleContainsAllPaths", samplePaths.size() == fileCount());
     }
 
@@ -148,11 +151,11 @@ public final class RepositorySnapshot {
         };
         return Map.of("root", rootName, "fileCount", fileCount(), "moduleCount", index.modules().size(),
                 "relationshipCount", index.relationships().size(), "section", section,
-                "page", page(items, offset, "modules".equals(section) ? 12 : 6));
+                "page", page(items, offset, 32));
     }
 
     Page<String> list(String prefix, int offset) {
-        return page(paths.stream().filter(path -> under(path, prefix)).toList(), offset, 18);
+        return page(paths.stream().filter(path -> under(path, prefix)).toList(), offset, 64);
     }
 
     SearchPage search(String query, String prefix, int offset) {
@@ -160,10 +163,11 @@ public final class RepositorySnapshot {
             throw new IllegalArgumentException("请输入单行搜索词。");
         }
         if (stored != null) {
-            var matches = stored.store().search(stored.source(), query, ".".equals(prefix) ? "" : prefix, offset);
-            var hits = matches.stream().limit(10)
+            var matches = stored.store().search(stored.source(), query, ".".equals(prefix) ? "" : prefix,
+                    offset, SEARCH_PAGE_SIZE + 1);
+            var hits = matches.stream().limit(SEARCH_PAGE_SIZE)
                     .map(match -> new SearchHit(match.path(), match.line(), match.text(), match.partialLine())).toList();
-            return new SearchPage(hits, matches.size() > 10 ? offset + hits.size() : null);
+            return new SearchPage(hits, matches.size() > SEARCH_PAGE_SIZE ? offset + hits.size() : null);
         }
         Pattern pattern = Pattern.compile(Pattern.quote(query), Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
         var hits = new ArrayList<SearchHit>();
@@ -175,7 +179,7 @@ public final class RepositorySnapshot {
                 String line = lines.next();
                 var match = pattern.matcher(line);
                 if (!match.find() || seen++ < offset) continue;
-                if (hits.size() == 10) return new SearchPage(List.copyOf(hits), offset + hits.size());
+                if (hits.size() == SEARCH_PAGE_SIZE) return new SearchPage(List.copyOf(hits), offset + hits.size());
                 int start = Math.max(0, match.start() - 100);
                 int end = Math.min(line.length(), Math.max(start + 360, match.end()));
                 hits.add(new SearchHit(entry.getKey(), number, line.substring(start, end),
@@ -186,24 +190,20 @@ public final class RepositorySnapshot {
     }
 
     FileRead readFile(String path, int startLine, int endLine) {
-        return readFile(path, startLine, endLine, MAX_READ_CHARACTERS);
+        return readFiles(List.of(path), startLine, endLine).getFirst();
     }
 
     List<FileRead> readFiles(List<String> paths, int startLine, int endLine) {
-        if (paths.isEmpty()) throw new IllegalArgumentException("请选择至少一个文件。");
-        if (paths.size() == 1) return List.of(readFile(paths.getFirst(), startLine, endLine));
-        if (startLine < 1 || endLine < startLine || endLine - startLine >= 100) {
-            throw new IllegalArgumentException("每次读取的行范围最多 100 行。");
+        if (paths.isEmpty() || paths.size() > MAX_READ_FILES) {
+            throw new IllegalArgumentException("每次请选择 1 至 " + MAX_READ_FILES + " 个文件。");
         }
-        int last = Math.min(endLine, startLine + (100 / paths.size()) - 1);
+        if (startLine < 1 || endLine < startLine) throw new IllegalArgumentException("结束行不能小于起始行。");
+        int last = (int) Math.min(endLine, (long) startLine + MAX_READ_LINES / paths.size() - 1);
         return paths.stream().map(path -> readFile(path, startLine, last, MAX_READ_CHARACTERS / paths.size())).toList();
     }
 
     private FileRead readFile(String path, int startLine, int endLine, int maxCharacters) {
         if (Collections.binarySearch(paths, path) < 0) throw new IllegalArgumentException("该文件不在本次项目快照。");
-        if (startLine < 1 || endLine < startLine || endLine - startLine >= 100) {
-            throw new IllegalArgumentException("每次读取最多 100 行。");
-        }
         if (stored != null) return readStored(path, startLine, endLine, maxCharacters);
         String text = files.get(path);
         var lines = text.lines().skip(startLine - 1L).iterator();
@@ -212,7 +212,7 @@ public final class RepositorySnapshot {
         int next = startLine;
         while (lines.hasNext() && next <= endLine && remaining > 0) {
             String line = lines.next();
-            int length = Math.min(line.length(), Math.min(MAX_LINE_OUTPUT, remaining));
+            int length = lineLength(line, remaining);
             output.add(new SourceLine(next++, line.substring(0, length), length < line.length()));
             remaining -= length;
         }
@@ -225,12 +225,18 @@ public final class RepositorySnapshot {
         int remaining = maxCharacters;
         for (var line : lines) {
             if (line.number() > endLine || remaining == 0) return new FileRead(path, List.copyOf(output), line.number());
-            int length = Math.min(line.text().length(), Math.min(MAX_LINE_OUTPUT, remaining));
+            int length = lineLength(line.text(), remaining);
             output.add(new SourceLine(line.number(), line.text().substring(0, length),
                     line.partialLine() || length < line.text().length()));
             remaining -= length;
         }
         return new FileRead(path, List.copyOf(output), null);
+    }
+
+    private static int lineLength(String text, int remaining) {
+        int length = Math.min(text.length(), Math.min(MAX_LINE_OUTPUT, remaining));
+        return length > 0 && length < text.length() && Character.isHighSurrogate(text.charAt(length - 1))
+                ? length - 1 : length;
     }
 
     private static boolean under(String path, String prefix) {

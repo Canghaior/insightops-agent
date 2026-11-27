@@ -81,7 +81,7 @@ class P0ChatGuardrailTest {
                 .isInstanceOf(P0ChatGuardrail.GuardrailViolation.class)
                 .extracting("code")
                 .isEqualTo("INPUT_EMPTY");
-        assertThatThrownBy(() -> guardrail.normalizeInput("a".repeat(4_001)))
+        assertThatThrownBy(() -> guardrail.normalizeInput("a".repeat(P0ChatGuardrail.MAX_INPUT_CHARACTERS + 1)))
                 .isInstanceOf(P0ChatGuardrail.GuardrailViolation.class)
                 .extracting("code")
                 .isEqualTo("INPUT_TOO_LONG");

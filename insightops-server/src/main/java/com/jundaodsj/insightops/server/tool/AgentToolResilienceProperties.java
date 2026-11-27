@@ -8,10 +8,10 @@ import org.springframework.stereotype.Component;
 public class AgentToolResilienceProperties {
 
     private boolean enabled = true;
-    private int maxAttempts = 3;
-    private int maxTotalAttempts = 8;
-    private int runTimeoutSeconds = 90;
-    private int maxToolDurationSeconds = 60;
+    private int maxAttempts = 4;
+    private int maxTotalAttempts = 96;
+    private int runTimeoutSeconds = 420;
+    private int maxToolDurationSeconds = 240;
     private long initialBackoffMs = 250;
     private long maxBackoffMs = 2_000;
     private long pollIntervalMs = 100;

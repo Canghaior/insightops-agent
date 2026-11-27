@@ -50,7 +50,7 @@ spring:
           model: ${DEEPSEEK_CHAT_MODEL:deepseek-v4-flash}
           temperature: ${DEEPSEEK_TEMPERATURE:0.2}
           max-tokens: ${DEEPSEEK_MAX_OUTPUT_TOKENS:4096}
-          timeout: ${MODEL_RUN_TIMEOUT_SECONDS:90}s
+          timeout: ${MODEL_RUN_TIMEOUT_SECONDS:240}s
           max-retries: ${MODEL_MAX_RETRIES:2}
 
 insightops:
@@ -71,16 +71,20 @@ insightops:
   agent:
     orchestration:
       enabled: ${AGENT_ORCHESTRATION_ENABLED:true}
-      max-nodes: ${AGENT_ORCHESTRATION_MAX_NODES:12}
-      max-parallelism: ${AGENT_ORCHESTRATION_MAX_PARALLELISM:3}
-      max-model-tokens: ${AGENT_ORCHESTRATION_MAX_MODEL_TOKENS:16000}
-      max-estimated-cost-cny: ${AGENT_ORCHESTRATION_MAX_ESTIMATED_COST_CNY:0.500000}
+      max-nodes: ${AGENT_ORCHESTRATION_MAX_NODES:64}
+      max-parallelism: ${AGENT_ORCHESTRATION_MAX_PARALLELISM:6}
+      max-model-tokens: ${AGENT_ORCHESTRATION_MAX_MODEL_TOKENS:600000}
+      max-estimated-cost-cny: ${AGENT_ORCHESTRATION_MAX_ESTIMATED_COST_CNY:36.000000}
+      planning-output-tokens: ${AGENT_ORCHESTRATION_PLANNING_OUTPUT_TOKENS:8192}
+      answer-output-tokens: ${AGENT_ORCHESTRATION_ANSWER_OUTPUT_TOKENS:32768}
+      max-observation-characters: ${AGENT_ORCHESTRATION_MAX_OBSERVATION_CHARACTERS:128000}
+      max-context-characters: ${AGENT_ORCHESTRATION_MAX_CONTEXT_CHARACTERS:480000}
     cost-governance:
       enabled: ${AGENT_COST_GOVERNANCE_ENABLED:true}
-      daily-token-limit: ${AGENT_COST_DAILY_TOKEN_LIMIT:500000}
-      daily-cost-limit-cny: ${AGENT_COST_DAILY_COST_LIMIT_CNY:20.000000}
-      monthly-token-limit: ${AGENT_COST_MONTHLY_TOKEN_LIMIT:10000000}
-      monthly-cost-limit-cny: ${AGENT_COST_MONTHLY_COST_LIMIT_CNY:300.000000}
+      daily-token-limit: ${AGENT_COST_DAILY_TOKEN_LIMIT:5000000}
+      daily-cost-limit-cny: ${AGENT_COST_DAILY_COST_LIMIT_CNY:120.000000}
+      monthly-token-limit: ${AGENT_COST_MONTHLY_TOKEN_LIMIT:80000000}
+      monthly-cost-limit-cny: ${AGENT_COST_MONTHLY_COST_LIMIT_CNY:2000.000000}
       max-concurrent-runs: ${AGENT_COST_MAX_CONCURRENT_RUNS:5}
       warning-percent: ${AGENT_COST_WARNING_PERCENT:80}
       hard-limit-enabled: ${AGENT_COST_HARD_LIMIT_ENABLED:true}
@@ -100,10 +104,10 @@ insightops:
       initial-delay-ms: ${AGENT_CHAT_QUEUE_INITIAL_DELAY_MS:1000}
       lease-seconds: ${AGENT_CHAT_QUEUE_LEASE_SECONDS:30}
       heartbeat-seconds: ${AGENT_CHAT_QUEUE_HEARTBEAT_SECONDS:5}
-      max-attempts: ${AGENT_CHAT_QUEUE_MAX_ATTEMPTS:3}
+      max-attempts: ${AGENT_CHAT_QUEUE_MAX_ATTEMPTS:4}
       event-poll-ms: ${AGENT_CHAT_QUEUE_EVENT_POLL_MS:200}
       stream-heartbeat-ms: ${AGENT_CHAT_STREAM_HEARTBEAT_MS:5000}
-      run-timeout-seconds: ${AGENT_CHAT_QUEUE_RUN_TIMEOUT_SECONDS:${AGENT_RUN_TIMEOUT_SECONDS:90}}
+      run-timeout-seconds: ${AGENT_CHAT_QUEUE_RUN_TIMEOUT_SECONDS:${AGENT_RUN_TIMEOUT_SECONDS:900}}
       snapshot-interval-ms: ${AGENT_CHAT_QUEUE_SNAPSHOT_INTERVAL_MS:15000}
   report:
     pdf-font-path: ${REPORT_PDF_FONT_PATH:}
@@ -126,7 +130,7 @@ insightops:
       candidate-limit: ${RAG_CANDIDATE_LIMIT:12}
       max-evidence-chunks: ${RAG_MAX_EVIDENCE_CHUNKS:6}
       max-chunks-per-document: ${RAG_MAX_CHUNKS_PER_DOCUMENT:2}
-      max-context-characters: ${RAG_MAX_CONTEXT_CHARACTERS:12000}
+      max-context-characters: ${RAG_MAX_CONTEXT_CHARACTERS:48000}
     evaluation:
       minimum-recall-at-k: ${RAG_EVAL_MIN_RECALL_AT_K:0.90}
       minimum-mrr: ${RAG_EVAL_MIN_MRR:0.65}
@@ -170,10 +174,10 @@ insightops:
   tool:
     resilience:
       enabled: ${AGENT_TOOL_RESILIENCE_ENABLED:true}
-      max-attempts: ${AGENT_TOOL_MAX_ATTEMPTS:3}
-      max-total-attempts: ${AGENT_RUN_MAX_TOOL_ATTEMPTS:8}
-      run-timeout-seconds: ${AGENT_RUN_TIMEOUT_SECONDS:90}
-      max-tool-duration-seconds: ${AGENT_RUN_MAX_TOOL_DURATION_SECONDS:60}
+      max-attempts: ${AGENT_TOOL_MAX_ATTEMPTS:4}
+      max-total-attempts: ${AGENT_RUN_MAX_TOOL_ATTEMPTS:96}
+      run-timeout-seconds: ${AGENT_RUN_TIMEOUT_SECONDS:420}
+      max-tool-duration-seconds: ${AGENT_RUN_MAX_TOOL_DURATION_SECONDS:240}
       initial-backoff-ms: ${AGENT_TOOL_RETRY_INITIAL_DELAY_MS:250}
       max-backoff-ms: ${AGENT_TOOL_RETRY_MAX_DELAY_MS:2000}
       poll-interval-ms: ${AGENT_TOOL_POLL_INTERVAL_MS:100}
@@ -205,8 +209,8 @@ insightops:
       thinking-enabled: ${DEEPSEEK_THINKING_ENABLED:false}
       temperature: ${DEEPSEEK_TEMPERATURE:0.2}
       max-output-tokens: ${DEEPSEEK_MAX_OUTPUT_TOKENS:4096}
-      max-tool-rounds: ${MODEL_MAX_TOOL_ROUNDS:4}
-      request-timeout-seconds: ${MODEL_RUN_TIMEOUT_SECONDS:90}
+      max-tool-rounds: ${MODEL_MAX_TOOL_ROUNDS:24}
+      request-timeout-seconds: ${MODEL_RUN_TIMEOUT_SECONDS:240}
       max-retries: ${MODEL_MAX_RETRIES:2}
       smoke-test-enabled: ${DEEPSEEK_SMOKE_TEST_ENABLED:false}
       pricing:

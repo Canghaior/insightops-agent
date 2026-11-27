@@ -24,7 +24,8 @@ let retry: { body: string; key: string } | undefined
 const selectedSource = computed(() => sources.value.find(item => item.label === draft.value.source))
 function safeSource(url?: string) {
   if (!url) return
-  if (url.startsWith('/api/v1/knowledge/uploads/')) return url
+  if (url.startsWith('/api/v1/knowledge/uploads/')
+    || /^\/api\/v1\/runs\/[\da-f-]{36}\/repository-evidence\/[\da-f-]{36}\/\d{1,2}$/i.test(url)) return url
   try { const link = new globalThis.URL(url); if (link.protocol === 'https:') return link.href } catch { /* no link */ }
 }
 function begin() {

@@ -64,7 +64,7 @@ class DurableChatRunQueueWorkerTest {
         properties.setConcurrency(2);
         SimpleMeterRegistry registry = new SimpleMeterRegistry();
         DurableChatRunStore.WorkLease lease = lease(true);
-        when(store.claim(eq("chat-worker"), eq(2), eq(3), any(), any()))
+        when(store.claim(eq("chat-worker"), eq(2), eq(4), any(), any()))
                 .thenReturn(List.of(lease));
         DurableChatRunQueueWorker worker = new DurableChatRunQueueWorker(
                 store, service, properties, Runnable::run,
@@ -98,7 +98,7 @@ class DurableChatRunQueueWorkerTest {
         properties.setEnabled(true);
         SimpleMeterRegistry registry = new SimpleMeterRegistry();
         DurableChatRunStore.WorkLease lease = lease(false);
-        when(store.claim(eq("rejecting"), eq(2), eq(3), any(), any()))
+        when(store.claim(eq("rejecting"), eq(2), eq(4), any(), any()))
                 .thenReturn(List.of(lease));
         Executor rejecting = command -> { throw new RejectedExecutionException("full"); };
         DurableChatRunQueueWorker worker = new DurableChatRunQueueWorker(
@@ -117,7 +117,7 @@ class DurableChatRunQueueWorkerTest {
         return new DurableChatRunStore.WorkLease(
                 UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
                 "trace-chat-worker", true, "SYSTEM_ADMIN", "question", "context",
-                null, null, UUID.randomUUID(), "chat-worker", reclaimed ? 2 : 1, 3,
+                null, null, UUID.randomUUID(), "chat-worker", reclaimed ? 2 : 1, 4,
                 reclaimed, reclaimed ? Duration.ofSeconds(5) : Duration.ZERO,
                 Instant.now().plusSeconds(120));
     }

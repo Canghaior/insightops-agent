@@ -163,7 +163,7 @@ public class ChatStreamController {
         }
         List<ChatRunStore.StoredMessage> history = body.sessionId() == null
                 ? List.of()
-                : chatRunStore.recentMessages(actor, body.sessionId(), 12);
+                : chatRunStore.recentMessages(actor, body.sessionId(), 20);
         ResearchModel selected;
         try {
             selected = models.resolve(body.modelChoice());
@@ -515,12 +515,14 @@ public class ChatStreamController {
         }
 
         try {
+            int outputTokens = agentLoopService == null || selected == null
+                    ? modelProperties.maxOutputTokens() : agentLoopService.answerOutputTokens(selected);
             var session = streamingGateway.stream(
                     new ChatModelRequest(
                             systemPrompt,
                             guardrail.contextualUserPrompt(history, userMessage),
                             modelProperties.temperature(),
-                            modelProperties.maxOutputTokens(), selected),
+                            outputTokens, selected),
                     new ChatStreamListener() {
                         @Override
                         public void onEvent(ChatStreamEvent event) {

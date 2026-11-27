@@ -6,6 +6,9 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.CacheControl;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -17,6 +20,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
+import java.nio.charset.StandardCharsets;
 
 @Validated
 @RestController
@@ -49,6 +53,16 @@ public class AgentRunController {
         AgentRunQuery.RunDetail detail = agentRunQuery.findRun(CurrentAccount.actor(request), runId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Agent run not found"));
         return new ApiResponse<>(traceId(request), detail);
+    }
+
+    @GetMapping(value = "/{runId}/repository-evidence/{toolCallId}/{fileIndex}", produces = MediaType.TEXT_PLAIN_VALUE)
+    public ResponseEntity<String> repositoryEvidence(@PathVariable UUID runId, @PathVariable UUID toolCallId,
+            @PathVariable @Min(0) int fileIndex, HttpServletRequest request) {
+        String excerpt = agentRunQuery.repositoryEvidence(CurrentAccount.actor(request), runId, toolCallId, fileIndex)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Repository evidence not found"));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .contentType(new MediaType("text", "plain", StandardCharsets.UTF_8))
+                .header("X-Content-Type-Options", "nosniff").body(excerpt);
     }
 
     private static String status(String value) {

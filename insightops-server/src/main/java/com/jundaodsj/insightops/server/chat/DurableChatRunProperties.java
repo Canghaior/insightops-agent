@@ -15,10 +15,10 @@ public class DurableChatRunProperties {
     private int initialDelayMs = 1_000;
     private int leaseSeconds = 30;
     private int heartbeatSeconds = 5;
-    private int maxAttempts = 3;
+    private int maxAttempts = 4;
     private int eventPollMs = 200;
     private int streamHeartbeatMs = 5_000;
-    private int runTimeoutSeconds = 90;
+    private int runTimeoutSeconds = 900;
 
     public boolean isEnabled() { return enabled; }
     public void setEnabled(boolean enabled) { this.enabled = enabled; }

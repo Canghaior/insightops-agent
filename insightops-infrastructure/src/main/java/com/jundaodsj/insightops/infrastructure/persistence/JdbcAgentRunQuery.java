@@ -67,6 +67,24 @@ public class JdbcAgentRunQuery implements AgentRunQuery {
     }
 
     @Override
+    public Optional<String> repositoryEvidence(ActorContext actor, UUID runId, UUID toolCallId, int fileIndex) {
+        return jdbcClient.sql("""
+                with evidence as (
+                    select t.result_payload->'result'->'files'->:fileIndex as file
+                    from tool_call t join agent_run r on r.id = t.run_id
+                    where r.id = :runId and r.workspace_id = :workspaceId and r.owner_user_id = :userId
+                      and t.id = :toolCallId and t.tool_name = 'repository_read_files' and t.status = 'SUCCEEDED'
+                )
+                select (e.file->>'path') || chr(10) || chr(10) ||
+                    string_agg(format('%s  %s%s', l.line->>'line', l.line->>'text',
+                        case when l.line->>'partialLine' = 'true' then ' …' else '' end), chr(10) order by l.ordinal)
+                from evidence e cross join lateral jsonb_array_elements(e.file->'lines') with ordinality l(line, ordinal)
+                group by e.file->>'path'
+                """).param("runId", runId).param("toolCallId", toolCallId).param("fileIndex", fileIndex)
+                .param("workspaceId", actor.workspaceId()).param("userId", actor.userId()).query(String.class).optional();
+    }
+
+    @Override
     public Optional<RunDetail> findRun(ActorContext actor, UUID runId) {
         Optional<RunRow> row = jdbcClient.sql("""
                         select id, session_id, trace_id, status, question, answer, requested_model,

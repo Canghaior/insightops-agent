@@ -120,7 +120,8 @@ const suggestions = [
 
 const streaming = computed(() => status.value === 'connecting'
   || status.value === 'queued' || status.value === 'streaming')
-const composerLimit = computed(() => Math.max(0, 4000 - (researchEvent.value ? researchEvent.value.researchQuestion.length + 16 : 0)))
+const maxQuestionCharacters = 32_000
+const composerLimit = computed(() => Math.max(0, maxQuestionCharacters - (researchEvent.value ? researchEvent.value.researchQuestion.length + 16 : 0)))
 const canSend = computed(() => question.value.trim().length > 0 && !streaming.value && !eventLoading.value && !eventError.value)
 
 const errorLabels: Record<string, string> = {
@@ -478,7 +479,7 @@ async function sendQuestion() {
   const userQuestion = question.value.trim()
   const message = researchEvent.value
     ? `${researchEvent.value.researchQuestion}\n用户补充问题：\n${userQuestion}` : userQuestion
-  if (message.length > 4000) { historyError.value = '问题与事件背景合计超过长度限制，请缩短补充问题。'; return }
+  if (message.length > maxQuestionCharacters) { historyError.value = '问题与事件背景合计超过长度限制，请缩短补充问题。'; return }
 
   const userMessageId = `local-user-${globalThis.crypto.randomUUID()}`
   currentAssistantId = `local-assistant-${globalThis.crypto.randomUUID()}`
@@ -653,7 +654,7 @@ async function applyResearchEntry() {
   const entryQuestion = typeof route.query.question === 'string' ? route.query.question : ''
   if (!eventId && !entryQuestion) return
   startNewConversation()
-  if (!eventId) { question.value = entryQuestion.slice(0, 4000); return }
+  if (!eventId) { question.value = entryQuestion.slice(0, maxQuestionCharacters); return }
   const version = ++eventRequestVersion
   eventLoading.value = true
   try {

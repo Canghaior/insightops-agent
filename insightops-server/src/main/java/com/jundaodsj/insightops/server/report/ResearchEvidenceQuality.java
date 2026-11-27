@@ -54,7 +54,9 @@ public class ResearchEvidenceQuality {
         Map<String, Reason> externalReasons = new LinkedHashMap<>();
         Map<String, Reason> toolReasons = engineeringOnly ? engineeringReasons : externalReasons;
         boolean insufficient = false;
-        for (var tool : run.toolCalls()) {
+        for (int index = 0; index < run.toolCalls().size(); index++) {
+            var tool = run.toolCalls().get(index);
+            if (recoveredRepositoryRead(tool, run.toolCalls().subList(index + 1, run.toolCalls().size()))) continue;
             if (!"SUCCEEDED".equals(tool.status())) {
                 add(toolReasons, "TOOL_INCOMPLETE", tool.toolName() + " 未成功完成，相关结论缺少该工具证据。");
                 insufficient = true;
@@ -187,6 +189,17 @@ public class ResearchEvidenceQuality {
         var external = new Section(externalLabel, externalSummary, List.copyOf(externalReasons.values()), externalMissing);
         return new ResearchEvidenceAssessment(status, label(status), BOUNDARY, reasons, false,
                 decision ? "decision-v2" : "upgrade-v2", new Coverage(engineering, external, validation));
+    }
+
+    private static boolean recoveredRepositoryRead(AgentRunQuery.RunToolCall attempt,
+            List<AgentRunQuery.RunToolCall> later) {
+        if (!"repository_read_files".equals(attempt.toolName()) || !"FAILED".equals(attempt.status())
+                || !"REPOSITORY_TOOL_INPUT_INVALID".equals(attempt.errorMessage())
+                || !(attempt.requestPayload() instanceof Map<?, ?> request)
+                || !(request.get("paths") instanceof List<?> paths) || paths.isEmpty()) return false;
+        return later.stream().anyMatch(call -> "repository_read_files".equals(call.toolName())
+                && "SUCCEEDED".equals(call.status()) && call.requestPayload() instanceof Map<?, ?> accepted
+                && accepted.get("paths") instanceof List<?> read && read.containsAll(paths));
     }
 
     private static boolean sameBranch(ReleaseVersionRange.Version a, ReleaseVersionRange.Version b) {

@@ -257,7 +257,10 @@ public class ResearchReportService {
         out.append('\n');
     }
 
-    private String url(String value) { return value.startsWith("/api/v1/knowledge/uploads/") ? publicUrl + value : value; }
+    private String url(String value) {
+        return value.startsWith("/api/v1/knowledge/uploads/")
+                || (value.startsWith("/api/v1/runs/") && value.contains("/repository-evidence/")) ? publicUrl + value : value;
+    }
 
     private static String inputLabel(String key) {
         return switch (key) {

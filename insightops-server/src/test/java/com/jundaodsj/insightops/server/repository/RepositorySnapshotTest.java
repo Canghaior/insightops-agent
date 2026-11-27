@@ -68,6 +68,22 @@ class RepositorySnapshotTest {
         assertThat(snapshot.search("Main", "sr", 0).hits()).isEmpty();
     }
 
+    @Test
+    void readsTheFormerlyRejectedRangeAndPaginatesLongerRequests() throws IOException {
+        var snapshot = read(List.of(file("A.java", "line\n".repeat(900)),
+                file("B.java", "line\n".repeat(900)), file("C.java", "line\n".repeat(900))));
+        var paths = List.of("A.java", "B.java", "C.java");
+        assertThat(snapshot.readFiles(paths, 1, 180)).allSatisfy(page -> {
+            assertThat(page.lines()).hasSize(180);
+            assertThat(page.nextLine()).isEqualTo(181);
+        });
+        assertThat(snapshot.readFiles(paths, 1, Integer.MAX_VALUE)).allSatisfy(page -> {
+            assertThat(page.lines()).hasSize(200);
+            assertThat(page.nextLine()).isEqualTo(201);
+        });
+        assertThat(snapshot.readFile("A.java", 201, 230).lines().getFirst().line()).isEqualTo(201);
+    }
+
     private RepositorySnapshot read(List<Map<String, String>> files) throws IOException {
         var bytes = new ByteArrayOutputStream();
         try (var gzip = new GZIPOutputStream(bytes)) {

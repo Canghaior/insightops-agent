@@ -1,6 +1,7 @@
 package com.jundaodsj.insightops.server.tool;
 
 import com.jundaodsj.insightops.server.chat.KnowledgeRagProperties;
+import com.jundaodsj.insightops.server.repository.RepositoryAnalysisTools;
 import com.jundaodsj.insightops.tool.application.registry.AgentToolDefinition;
 import com.jundaodsj.insightops.tool.application.registry.AgentToolNames;
 import com.jundaodsj.insightops.tool.application.registry.AgentToolRegistry;
@@ -17,7 +18,8 @@ public class AgentToolRegistryConfiguration {
     public AgentToolRegistry agentToolRegistry(
             KnowledgeRagProperties ragProperties, GitHubMcpProperties githubMcpProperties) {
         return new AgentToolRegistry(definitions(ragProperties.isEnabled(),
-                githubMcpProperties.isEnabled() && !githubMcpProperties.getToken().isBlank()));
+                githubMcpProperties.isEnabled() && !githubMcpProperties.getToken().isBlank()),
+                RepositoryAnalysisTools.definitions());
     }
 
     public static List<AgentToolDefinition> definitions(boolean ragEnabled) {

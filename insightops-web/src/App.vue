@@ -18,7 +18,7 @@ const navigation = [
   { path: '/', label: '工作台', icon: DataAnalysis, routes: ['/'] },
   { path: '/projects', label: '我的项目', icon: FolderOpened, routes: ['/projects', '/knowledge-files'] },
   { path: '/updates', label: '更新与提醒', icon: Bell, routes: ['/updates', '/watch-rules', '/intelligence', '/digests'] },
-  { path: '/upgrade-assessment', label: '研究', icon: ChatDotRound, routes: ['/upgrade-assessment', '/business-systems', '/chat', '/runs', '/agent-workflows'] },
+  { path: '/upgrade-assessment', label: '研究', icon: ChatDotRound, routes: ['/upgrade-assessment', '/business-systems', '/repository-analysis', '/chat', '/runs', '/agent-workflows'] },
   { path: '/reports', label: '报告与验证', icon: Document, routes: ['/reports'] },
 ]
 const secondaryNavigation = [
@@ -28,6 +28,7 @@ const secondaryNavigation = [
   { path: '/watch-rules', label: '提醒规则', group: '/updates' },
   { path: '/business-systems', label: '业务系统', group: '/upgrade-assessment' },
   { path: '/upgrade-assessment', label: '升级评估', group: '/upgrade-assessment' },
+  { path: '/repository-analysis', label: '整仓分析', group: '/upgrade-assessment' },
   { path: '/chat', label: '研究问答', group: '/upgrade-assessment' },
   { path: '/runs', label: '研究记录', group: '/upgrade-assessment' },
   { path: '/agent-workflows', label: '更多研究模板', group: '/upgrade-assessment' },

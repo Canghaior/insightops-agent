@@ -53,6 +53,7 @@ onMounted(async () => {
       <div class="hero-actions">
         <RouterLink class="primary-action" :to="{ path: '/business-systems', query: { intent: 'decision' } }">解决项目中的问题</RouterLink>
         <RouterLink class="secondary-button" to="/upgrade-assessment">评估框架版本升级</RouterLink>
+        <RouterLink class="secondary-button" to="/repository-analysis">分析项目源码</RouterLink>
         <RouterLink v-if="visibleExampleId" class="secondary-button" :to="{ path: '/reports', query: { reportId: visibleExampleId } }">
           查看已完成案例
         </RouterLink>

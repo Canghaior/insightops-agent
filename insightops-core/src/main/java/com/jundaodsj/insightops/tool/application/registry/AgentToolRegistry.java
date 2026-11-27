@@ -8,12 +8,19 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 public final class AgentToolRegistry {
 
     private final Map<String, AgentToolDefinition> definitions;
+    private final Set<String> contextOnly;
 
     public AgentToolRegistry(Collection<AgentToolDefinition> definitions) {
+        this(definitions, List.of());
+    }
+
+    public AgentToolRegistry(Collection<AgentToolDefinition> definitions, Collection<AgentToolDefinition> contextual) {
         if (definitions == null) throw new IllegalArgumentException("definitions must not be null");
         List<AgentToolDefinition> sorted = new ArrayList<>();
         for (AgentToolDefinition definition : definitions) {
@@ -22,6 +29,8 @@ public final class AgentToolRegistry {
             }
             sorted.add(definition);
         }
+        sorted.addAll(contextual);
+        this.contextOnly = contextual.stream().map(AgentToolDefinition::name).collect(Collectors.toUnmodifiableSet());
         sorted.sort(Comparator.comparing(AgentToolDefinition::name));
         LinkedHashMap<String, AgentToolDefinition> byName = new LinkedHashMap<>();
         for (AgentToolDefinition definition : sorted) {
@@ -34,7 +43,7 @@ public final class AgentToolRegistry {
     }
 
     public List<AgentToolDefinition> definitions() {
-        return List.copyOf(definitions.values());
+        return definitions.values().stream().filter(tool -> !contextOnly.contains(tool.name())).toList();
     }
 
     public Optional<AgentToolDefinition> find(String name) {
@@ -70,8 +79,17 @@ public final class AgentToolRegistry {
     }
 
     public List<AgentToolDefinition> availableTo(AgentToolDefinition.AccessLevel grantedAccess) {
+        return availableTo(grantedAccess, false);
+    }
+
+    public List<AgentToolDefinition> contextualTools(AgentToolDefinition.AccessLevel grantedAccess) {
+        return availableTo(grantedAccess, true);
+    }
+
+    private List<AgentToolDefinition> availableTo(AgentToolDefinition.AccessLevel grantedAccess, boolean contextual) {
         if (grantedAccess == null) return List.of();
         return definitions.values().stream()
+                .filter(definition -> contextOnly.contains(definition.name()) == contextual)
                 .filter(AgentToolDefinition::enabled)
                 .filter(definition -> grantedAccess.permits(definition.accessLevel()))
                 .toList();

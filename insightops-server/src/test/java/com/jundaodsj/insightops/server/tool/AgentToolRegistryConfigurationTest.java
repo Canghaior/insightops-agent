@@ -3,11 +3,24 @@ package com.jundaodsj.insightops.server.tool;
 import com.jundaodsj.insightops.tool.application.registry.AgentToolDefinition;
 import com.jundaodsj.insightops.tool.application.registry.AgentToolNames;
 import com.jundaodsj.insightops.tool.application.registry.AgentToolRegistry;
+import com.jundaodsj.insightops.server.repository.RepositoryAnalysisTools;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 class AgentToolRegistryConfigurationTest {
+
+    @Test
+    void exposesRepositoryToolsOnlyInTheirRunContext() {
+        var registry = new AgentToolRegistry(AgentToolRegistryConfiguration.definitions(true),
+                RepositoryAnalysisTools.definitions());
+        var access = AgentToolDefinition.AccessLevel.WORKSPACE_MEMBER;
+        assertThat(registry.availableTo(access)).extracting(AgentToolDefinition::name)
+                .doesNotContain(RepositoryAnalysisTools.READ_FILES);
+        assertThat(registry.contextualTools(access)).extracting(AgentToolDefinition::name)
+                .containsExactlyInAnyOrder(RepositoryAnalysisTools.OVERVIEW, RepositoryAnalysisTools.LIST_FILES,
+                        RepositoryAnalysisTools.SEARCH, RepositoryAnalysisTools.READ_FILES);
+    }
 
     @Test
     void shouldRegisterReadOnlyAndApprovalGatedBuiltInTools() {

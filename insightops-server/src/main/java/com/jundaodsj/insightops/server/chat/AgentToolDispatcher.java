@@ -6,6 +6,8 @@ import com.jundaodsj.insightops.project.application.AdminProjectStore;
 import com.jundaodsj.insightops.project.application.ProjectUpdateStore;
 import com.jundaodsj.insightops.server.knowledge.KnowledgeAnswerabilityPolicy;
 import com.jundaodsj.insightops.server.knowledge.KnowledgeSearchService;
+import com.jundaodsj.insightops.server.repository.RepositoryAnalysisTools;
+import com.jundaodsj.insightops.server.repository.RepositorySnapshot;
 import com.jundaodsj.insightops.server.tool.AgentToolApprovalService;
 import com.jundaodsj.insightops.server.tool.GitHubIssueMcpService;
 import com.jundaodsj.insightops.server.tool.McpReadToolService;
@@ -98,6 +100,9 @@ public class AgentToolDispatcher {
             Map<String, Object> arguments,
             ProgressListener listener,
             BooleanSupplier active) {
+        if (RepositoryAnalysisTools.isRepositoryTool(toolName) != (context.repository() != null)) {
+            throw new DispatchException("TOOL_NOT_ALLOWED_IN_CONTEXT");
+        }
         RegisteredToolExecutionService.Session session;
         try {
             registry.requireEnabled(toolName);
@@ -151,6 +156,9 @@ public class AgentToolDispatcher {
                                 events(context, arguments, session);
                         case AgentToolNames.MCP_READ_CALL ->
                                 mcp(context, arguments, session);
+                        case RepositoryAnalysisTools.OVERVIEW, RepositoryAnalysisTools.LIST_FILES,
+                                RepositoryAnalysisTools.SEARCH, RepositoryAnalysisTools.READ_FILES ->
+                                repository(context.repository(), toolName, arguments, session);
                         default -> throw new DispatchException("TOOL_NOT_ALLOWED");
                     });
             session.succeed(result.observation());
@@ -189,6 +197,17 @@ public class AgentToolDispatcher {
     private void recordMetrics(String toolName, String outcome, Instant startedAt) {
         metrics.logicalCall(toolName, outcome);
         metrics.duration(toolName, java.time.Duration.between(startedAt, Instant.now()));
+    }
+
+    private ExecutionResult repository(RepositorySnapshot snapshot, String toolName, Map<String, Object> arguments,
+            RegisteredToolExecutionService.Session session) {
+        try {
+            var observation = RepositoryAnalysisTools.execute(snapshot, toolName, arguments);
+            return new ExecutionResult(session.toolCallId(), toolName, observation, "",
+                    List.of(), List.of(), 1, "repository-snapshot");
+        } catch (IllegalArgumentException exception) {
+            throw new DispatchException("REPOSITORY_TOOL_INPUT_INVALID", exception);
+        }
     }
 
     private ExecutionResult release(
@@ -624,7 +643,15 @@ public class AgentToolDispatcher {
             int stepNo,
             int round,
             int invocationNo,
-            com.jundaodsj.insightops.server.tool.AgentRunExecutionBudget budget) {
+            com.jundaodsj.insightops.server.tool.AgentRunExecutionBudget budget,
+            RepositorySnapshot repository) {
+
+        public ExecutionContext(
+                UUID runId, UUID workspaceId, UUID userId, boolean systemAdmin,
+                AgentToolDefinition.AccessLevel accessLevel, int stepNo, int round, int invocationNo,
+                com.jundaodsj.insightops.server.tool.AgentRunExecutionBudget budget) {
+            this(runId, workspaceId, userId, systemAdmin, accessLevel, stepNo, round, invocationNo, budget, null);
+        }
 
         public ExecutionContext(
                 UUID runId,

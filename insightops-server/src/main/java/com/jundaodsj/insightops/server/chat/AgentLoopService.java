@@ -46,6 +46,9 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.function.BooleanSupplier;
 
+import com.jundaodsj.insightops.server.repository.RepositoryAnalysisTools;
+import com.jundaodsj.insightops.server.repository.RepositorySnapshot;
+
 @Service
 @Conditional(ResearchModelsEnabled.class)
 public class AgentLoopService {
@@ -137,7 +140,8 @@ public class AgentLoopService {
                 ? request.plannerProfile()
                 : evaluationStore == null ? null
                 : evaluationStore.activeProfile(request.workspaceId()).orElse(null);
-        List<FunctionDefinition> functions = functions(request.accessLevel(), request.evaluationMode());
+        List<FunctionDefinition> functions = functions(request.accessLevel(), request.evaluationMode(),
+                request.repository() != null);
         if (functions.isEmpty()) throw new AgentLoopException("NO_AVAILABLE_TOOLS");
         List<ToolExchange> exchanges = new ArrayList<>();
         List<String> evidence = new ArrayList<>();
@@ -150,6 +154,9 @@ public class AgentLoopService {
         ModelUsage planningUsage = ModelUsage.unknown();
         AgentPlanningModelGateway.Continuation continuation = null;
         String effectiveUserPrompt = request.userPrompt();
+        String repositoryPlannerPrompt = request.repository() == null ? null
+                : RepositoryAnalysisTools.PLANNER_PROMPT + "\n<repository_outline>\n"
+                        + json(RepositoryAnalysisTools.initialOutline(request.repository())) + "\n</repository_outline>\n";
         int stepNo = 0;
         int executedNodes = 0;
         int planRevision = 0;
@@ -214,7 +221,8 @@ public class AgentLoopService {
                 AgentPlanningModelGateway.AgentPlanResponse plan;
                 try {
                     plan = planningGateway.plan(new AgentPlanRequest(
-                            plannerPrompt(request.workspaceId(), request.userId(), profile),
+                            repositoryPlannerPrompt == null ? plannerPrompt(request.workspaceId(), request.userId(), profile)
+                                    : repositoryPlannerPrompt,
                             effectiveUserPrompt, exchanges, functions,
                             profile == null ? 0.0 : profile.temperature(),
                             profile == null
@@ -249,6 +257,13 @@ public class AgentLoopService {
                             true, "LIMIT_REACHED");
                 }
 
+                if (request.repository() != null && plan.toolCalls().stream()
+                        .anyMatch(call -> !RepositoryAnalysisTools.isRepositoryTool(call.name()))) {
+                    for (var skipped : plan.toolCalls()) {
+                        exchanges.add(new ToolExchange(skipped, errorObservation("TOOL_NOT_ALLOWED_IN_CONTEXT")));
+                    }
+                    continue;
+                }
                 if (plan.toolCalls().stream().anyMatch(ConditionalTaskGraph::isSubmission)) {
                     if (conditionalGraphExecutionService == null || plan.toolCalls().size() != 1
                             || !ConditionalTaskGraph.isSubmission(plan.toolCalls().getFirst())) {
@@ -521,7 +536,7 @@ public class AgentLoopService {
                     new AgentToolDispatcher.ExecutionContext(
                             request.runId(), request.workspaceId(), request.userId(),
                             request.systemAdmin(), request.accessLevel(),
-                            item.toolStep(), round, invocationNo, budget),
+                            item.toolStep(), round, invocationNo, budget, request.repository()),
                     item.call().name(), item.arguments(), listener, active);
             ensureActive(active);
             String status = "human-approval".equals(result.resultModel())
@@ -678,14 +693,15 @@ public class AgentLoopService {
     }
 
     private List<FunctionDefinition> functions(
-            AgentToolDefinition.AccessLevel accessLevel, boolean evaluationMode) {
-        List<FunctionDefinition> available = new ArrayList<>(registry.availableTo(accessLevel).stream()
+            AgentToolDefinition.AccessLevel accessLevel, boolean evaluationMode, boolean repositoryAnalysis) {
+        var definitions = repositoryAnalysis ? registry.contextualTools(accessLevel) : registry.availableTo(accessLevel);
+        List<FunctionDefinition> available = new ArrayList<>(definitions.stream()
                 .filter(definition -> !evaluationMode
                         || definition.riskLevel() == AgentToolDefinition.RiskLevel.READ_ONLY)
                 .map(definition -> new FunctionDefinition(
                         definition.name(), definition.description(), json(definition.inputSchema())))
                 .toList());
-        if (conditionalGraphExecutionService != null) {
+        if (!repositoryAnalysis && conditionalGraphExecutionService != null) {
             available.add(new FunctionDefinition(
                     ConditionalTaskGraph.FUNCTION_NAME,
                     "提交受控条件任务图。节点只能引用已提供的业务工具；写工具必须独占一个依赖层。",
@@ -778,7 +794,10 @@ public class AgentLoopService {
                     replacement, citation.title(), citation.url(), citation.project(),
                     citation.heading(), citation.sourceType(), citation.score()));
         }
-        String prompt = result.systemPromptAppendix();
+        String prompt = RepositoryAnalysisTools.isRepositoryTool(result.toolName())
+                ? "\n<repository_observation tool=\"" + result.toolName() + "\">\n"
+                        + modelObservation(result) + "\n</repository_observation>\n"
+                : result.systemPromptAppendix();
         for (Map.Entry<String, String> label : labels.entrySet()) {
             prompt = prompt.replace("[" + label.getKey() + "]", "[" + label.getValue() + "]");
         }
@@ -942,7 +961,15 @@ public class AgentLoopService {
             UUID resumeCheckpointId,
             AgentEvaluationStore.RuntimeProfile plannerProfile,
             boolean evaluationMode,
-            UUID recoveryCheckpointId, ResearchModel researchModel) {
+            UUID recoveryCheckpointId, ResearchModel researchModel, RepositorySnapshot repository) {
+
+        public LoopRequest(UUID runId, UUID workspaceId, UUID userId, boolean systemAdmin,
+                AgentToolDefinition.AccessLevel accessLevel, String userPrompt, UUID resumeCheckpointId,
+                AgentEvaluationStore.RuntimeProfile plannerProfile, boolean evaluationMode,
+                UUID recoveryCheckpointId, ResearchModel researchModel) {
+            this(runId, workspaceId, userId, systemAdmin, accessLevel, userPrompt, resumeCheckpointId, plannerProfile,
+                    evaluationMode, recoveryCheckpointId, researchModel, null);
+        }
 
         public LoopRequest(
                 UUID runId, UUID workspaceId, UUID userId, boolean systemAdmin,

@@ -12,6 +12,7 @@ import com.jundaodsj.insightops.model.application.ChatStreamListener;
 import com.jundaodsj.insightops.model.application.ChatStreamSession;
 import com.jundaodsj.insightops.model.application.ModelUsage;
 import com.jundaodsj.insightops.model.application.StreamingChatModelGateway;
+import com.jundaodsj.insightops.repository.application.RepositoryAnalysisStore;
 import com.jundaodsj.insightops.server.workflow.AgentWorkflowFixedGraphService;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
@@ -85,7 +86,8 @@ class DurableChatRunExecutionServiceTest {
                     heartbeats,
                     attempts,
                     new DurableChatRunMetrics(new SimpleMeterRegistry()),
-                    new ObjectMapper().findAndRegisterModules());
+                    new ObjectMapper().findAndRegisterModules(),
+                    mock(RepositoryAnalysisStore.class));
             Instant started = Instant.now();
 
             service.execute(lease);
@@ -134,7 +136,7 @@ class DurableChatRunExecutionServiceTest {
                             false, 0.2, 4096, 4, 90, 2, false),
                     new P0ChatGuardrail(), mock(UserMemoryStore.class), terminal, new DurableChatRunProperties(),
                     heartbeats, attempts, new DurableChatRunMetrics(new SimpleMeterRegistry()),
-                    new ObjectMapper().findAndRegisterModules());
+                    new ObjectMapper().findAndRegisterModules(), mock(RepositoryAnalysisStore.class));
             ReflectionTestUtils.setField(service, "workflowGraphs", graphs);
             service.execute(lease);
         }

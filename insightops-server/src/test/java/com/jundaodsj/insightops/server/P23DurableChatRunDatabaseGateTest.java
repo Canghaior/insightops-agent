@@ -3,6 +3,8 @@ package com.jundaodsj.insightops.server;
 import com.jundaodsj.insightops.conversation.application.DurableChatRunStore;
 import com.jundaodsj.insightops.identity.application.ActorContext;
 import com.jundaodsj.insightops.infrastructure.persistence.JdbcDurableChatRunStore;
+import com.jundaodsj.insightops.infrastructure.persistence.JdbcRepositoryAnalysisStore;
+import com.jundaodsj.insightops.repository.application.RepositoryAnalysisStore;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -54,7 +56,7 @@ class P23DurableChatRunDatabaseGateTest {
         var result = Flyway.configure().dataSource(dataSource).schemas(SCHEMA)
                 .defaultSchema(SCHEMA).createSchemas(true)
                 .locations("classpath:db/migration").load().migrate();
-        assertThat(result.migrationsExecuted).isEqualTo(55);
+        assertThat(result.migrationsExecuted).isEqualTo(56);
         transactions = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
     }
 
@@ -151,6 +153,23 @@ class P23DurableChatRunDatabaseGateTest {
                         """).param("id", checkpointId).param("planId", planId).param("runId", runId)
                 .param("workspaceId", WORKSPACE).param("userId", USER)
                 .param("now", Timestamp.from(started.plusSeconds(2))).update();
+
+        var repositories = new JdbcRepositoryAnalysisStore(jdbc);
+        var requestId = UUID.randomUUID();
+        byte[] uploaded = {1, 2, 3};
+        String digest = "f".repeat(64);
+        tx(() -> {
+            assertThat(repositories.lockRequest(ACTOR, requestId)).isEmpty();
+            repositories.save(ACTOR, runId, requestId, digest, new RepositoryAnalysisStore.Source("demo", uploaded));
+            return null;
+        });
+        assertThat(tx(() -> repositories.lockRequest(ACTOR, requestId)))
+                .contains(new RepositoryAnalysisStore.Receipt(runId, digest));
+        assertThat(repositories.findSourceFromCheckpoint(ACTOR, checkpointId).orElseThrow().compressedFiles())
+                .isEqualTo(uploaded);
+        var otherUser = new ActorContext(UUID.randomUUID(), WORKSPACE);
+        assertThat(repositories.findSource(otherUser, runId)).isEmpty();
+        assertThat(repositories.findSourceFromCheckpoint(otherUser, checkpointId)).isEmpty();
 
         Instant takeoverAt = started.plusSeconds(31);
         assertThat(store.queueSnapshot(takeoverAt))

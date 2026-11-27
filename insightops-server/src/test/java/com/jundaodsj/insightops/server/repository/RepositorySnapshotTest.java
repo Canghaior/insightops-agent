@@ -1,0 +1,82 @@
+package com.jundaodsj.insightops.server.repository;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.jundaodsj.insightops.repository.application.RepositoryAnalysisStore.Source;
+import org.junit.jupiter.api.Test;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.util.List;
+import java.util.Map;
+import java.util.zip.GZIPOutputStream;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+class RepositorySnapshotTest {
+    private final ObjectMapper json = new ObjectMapper();
+
+    @Test
+    void indexesTheAggregatorAndFindsTheCallAcrossModules() throws IOException {
+        String orderCode = "orders/src/main/java/OrderService.java";
+        String inventoryCode = "inventory/src/main/java/InventoryService.java";
+        var snapshot = read(List.of(
+                file("pom.xml", """
+                        <project><groupId>demo</groupId><artifactId>shop</artifactId>
+                        <modules><module>orders</module><module>inventory</module></modules></project>
+                        """),
+                file("orders/pom.xml", """
+                        <project><parent><groupId>demo</groupId><artifactId>shop</artifactId></parent>
+                        <artifactId>orders</artifactId><dependencies>
+                        <dependency><groupId>${project.groupId}</groupId><artifactId>inventory</artifactId></dependency>
+                        </dependencies></project>
+                        """),
+                file("inventory/pom.xml", "<project><groupId>demo</groupId><artifactId>inventory</artifactId></project>"),
+                file(orderCode, "class OrderService {\r\n  void place() { inventory.reserveStock(); }\r\n}\r\n"),
+                file(inventoryCode, "class InventoryService {\n  void reserveStock() {}\n}\n")));
+
+        assertThat(snapshot.overview("modules", 0)).containsEntry("moduleCount", 3);
+        assertThat(snapshot.overview("relationships", 0).get("page"))
+                .isEqualTo(new RepositorySnapshot.Page<>(List.of(
+                        new RepositoryModuleIndex.Relationship("MAVEN_MODULE", ".", "orders", "pom.xml", 2),
+                        new RepositoryModuleIndex.Relationship("MAVEN_MODULE", ".", "inventory", "pom.xml", 2),
+                        new RepositoryModuleIndex.Relationship("MAVEN_DEPENDENCY", "orders", "inventory", "orders/pom.xml", 3)), 3, null));
+        assertThat(snapshot.search("reservestock", "", 0).hits())
+                .extracting(RepositorySnapshot.SearchHit::path).containsExactly(inventoryCode, orderCode);
+        assertThat(snapshot.search("reserveStock", "orders", 0).hits())
+                .singleElement().satisfies(hit -> {
+                    assertThat(hit.line()).isEqualTo(2);
+                    assertThat(hit.text()).contains("inventory.reserveStock()");
+                });
+        assertThat(snapshot.readFile(orderCode, 2, 2)).isEqualTo(new RepositorySnapshot.FileRead(orderCode,
+                List.of(new RepositorySnapshot.SourceLine(2, "  void place() { inventory.reserveStock(); }", false)), 3));
+        assertThat(snapshot.readFiles(List.of(orderCode, inventoryCode), 2, 2))
+                .extracting(RepositorySnapshot.FileRead::path).containsExactly(orderCode, inventoryCode);
+    }
+
+    @Test
+    void rejectsPathsOutsideTheSnapshotAndRepeatedEntries() throws IOException {
+        for (String path : List.of("../outside", "src/../../outside", ".git", ".env", "a/keys/deploy.pem")) {
+            var files = List.of(file(path, "not included"));
+            assertThatThrownBy(() -> read(files)).isInstanceOf(IllegalArgumentException.class);
+        }
+        var duplicate = file("src/Main.java", "class Main {}");
+        assertThatThrownBy(() -> read(List.of(duplicate, duplicate))).isInstanceOf(IllegalArgumentException.class);
+        var snapshot = read(List.of(duplicate));
+        assertThatThrownBy(() -> snapshot.readFile("../../outside", 1, 1))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(snapshot.search("Main", "sr", 0).hits()).isEmpty();
+    }
+
+    private RepositorySnapshot read(List<Map<String, String>> files) throws IOException {
+        var bytes = new ByteArrayOutputStream();
+        try (var gzip = new GZIPOutputStream(bytes)) {
+            gzip.write(json.writeValueAsBytes(files));
+        }
+        return RepositorySnapshot.read(json, new Source("shop", bytes.toByteArray()));
+    }
+
+    private static Map<String, String> file(String path, String content) {
+        return Map.of("path", path, "content", content);
+    }
+}

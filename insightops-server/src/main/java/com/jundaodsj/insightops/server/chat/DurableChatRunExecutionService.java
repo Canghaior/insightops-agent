@@ -16,8 +16,11 @@ import com.jundaodsj.insightops.model.application.ChatStreamSession;
 import com.jundaodsj.insightops.model.application.ModelCallException;
 import com.jundaodsj.insightops.model.application.ModelUsage;
 import com.jundaodsj.insightops.model.application.StreamingChatModelGateway;
+import com.jundaodsj.insightops.repository.application.RepositoryAnalysisStore;
 import com.jundaodsj.insightops.server.api.ChatStreamController.ChatSseEvent;
 import com.jundaodsj.insightops.server.api.ChatStreamController.OrchestrationSsePayload;
+import com.jundaodsj.insightops.server.repository.RepositoryAnalysisTools;
+import com.jundaodsj.insightops.server.repository.RepositorySnapshot;
 import com.jundaodsj.insightops.tool.application.registry.AgentToolDefinition;
 import com.jundaodsj.insightops.model.application.ResearchModel;
 import com.jundaodsj.insightops.infrastructure.config.ResearchModelsEnabled;
@@ -59,6 +62,7 @@ public class DurableChatRunExecutionService {
     private final ExecutorService attemptExecutor;
     private final DurableChatRunMetrics metrics;
     private final ObjectMapper json;
+    private final RepositoryAnalysisStore repositories;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.jundaodsj.insightops.server.workflow.AgentWorkflowFixedGraphService workflowGraphs;
@@ -75,7 +79,8 @@ public class DurableChatRunExecutionService {
             @Qualifier("durableChatHeartbeatExecutor") ScheduledExecutorService heartbeatExecutor,
             @Qualifier("durableChatAttemptExecutor") ExecutorService attemptExecutor,
             DurableChatRunMetrics metrics,
-            ObjectMapper json) {
+            ObjectMapper json,
+            RepositoryAnalysisStore repositories) {
         this.store = store;
         this.agentLoop = agentLoop;
         this.streamingGateway = streamingGateway;
@@ -88,6 +93,7 @@ public class DurableChatRunExecutionService {
         this.attemptExecutor = attemptExecutor;
         this.metrics = metrics;
         this.json = json;
+        this.repositories = repositories;
     }
 
     public void execute(DurableChatRunStore.WorkLease lease) {
@@ -163,6 +169,8 @@ public class DurableChatRunExecutionService {
                     AgentToolDefinition.AccessLevel.valueOf(lease.accessLevel());
             AgentLoopService.LoopResult loopResult;
             var workflow = workflowGraphs == null ? null : workflowGraphs.findWorkflow(lease.runId()).orElse(null);
+            ActorContext actor = new ActorContext(lease.ownerUserId(), lease.workspaceId());
+            RepositorySnapshot repository = null;
             if (workflow != null) {
                 loopResult = workflowGraphs.execute(workflow,
                         new com.jundaodsj.insightops.server.workflow.AgentWorkflowFixedGraphService.Request(
@@ -172,19 +180,28 @@ public class DurableChatRunExecutionService {
                         progress(lease), guard::isActive);
             }
             else {
+                var source = repositories.findSource(actor, lease.runId());
+                if (source.isEmpty() && lease.resumeCheckpointId() != null) {
+                    source = repositories.findSourceFromCheckpoint(actor, lease.resumeCheckpointId());
+                }
+                repository = source.map(files -> RepositorySnapshot.read(json, files)).orElse(null);
                 loopResult = agentLoop.run(new AgentLoopService.LoopRequest(
                                 lease.runId(), lease.workspaceId(), lease.ownerUserId(),
                                 lease.systemAdmin(), accessLevel, lease.contextualPrompt(),
-                                lease.resumeCheckpointId(), null, false, recoveryCheckpointId, preparation.researchModel()),
+                                lease.resumeCheckpointId(), null, false, recoveryCheckpointId, preparation.researchModel(),
+                                repository),
                         progress(lease), guard::isActive);
             }
             guard.renewNow();
             guardrail.verifyCitationSources(loopResult.citations());
 
-            ActorContext actor = new ActorContext(lease.ownerUserId(), lease.workspaceId());
             var linkedInputs = workflow == null ? Map.<String, Object>of() : workflowGraphs.linkedSystemInputs(workflow);
-            String systemPrompt = guardrail.researchSystemPrompt(linkedInputs,
-                    () -> userMemoryStore.prompt(actor, 20), loopResult.systemPromptAppendix());
+            String systemPrompt = repository == null
+                    ? guardrail.researchSystemPrompt(linkedInputs, () -> userMemoryStore.prompt(actor, 20),
+                            loopResult.systemPromptAppendix())
+                    : RepositoryAnalysisTools.ANSWER_PROMPT + guardrail.systemPolicy()
+                            + "\n<repository_outline>\n" + json(RepositoryAnalysisTools.initialOutline(repository))
+                            + "\n</repository_outline>\n" + loopResult.systemPromptAppendix();
             Completion completion = streamAnswer(
                     lease, guard, answer, systemPrompt, lease.contextualPrompt(),
                     loopResult.planningUsage(), preparation.researchModel());

@@ -128,6 +128,41 @@ public final class MavenPomFacts {
         new MavenPomFacts(root(bytes), facts, gaps).scan(focus);
     }
 
+    /** Reads declarations for a repository outline, including an aggregator POM. */
+    public static ModuleManifest moduleManifest(byte[] bytes) {
+        Node pom = root(bytes);
+        String group = pom.value("groupId");
+        if (group.isEmpty()) group = pom.value("parent/groupId");
+        String artifact = pom.value("artifactId");
+        String coordinate = literalCoordinate(group, artifact);
+        var modules = pom.all("modules").stream().flatMap(node -> node.all("module").stream())
+                .filter(node -> !node.text().isBlank())
+                .map(node -> new ModuleReference(node.text(), node.line())).toList();
+        var dependencies = new ArrayList<ModuleReference>();
+        for (var section : pom.all("dependencies")) {
+            for (var dependency : section.all("dependency")) {
+                String targetGroup = dependency.value("groupId");
+                if ("${project.groupId}".equals(targetGroup) || "${pom.groupId}".equals(targetGroup)) {
+                    targetGroup = group;
+                }
+                String target = literalCoordinate(targetGroup, dependency.value("artifactId"));
+                if (!target.isEmpty()) {
+                    dependencies.add(new ModuleReference(target, dependency.line()));
+                }
+            }
+        }
+        return new ModuleManifest(coordinate, modules, List.copyOf(dependencies));
+    }
+
+    private static String literalCoordinate(String group, String artifact) {
+        return COORD.matcher(group).matches() && COORD.matcher(artifact).matches()
+                ? group + ":" + artifact : "";
+    }
+
+    public record ModuleManifest(String coordinate, List<ModuleReference> modules, List<ModuleReference> dependencies) {}
+
+    public record ModuleReference(String value, int line) {}
+
     private void scan(List<String> focus) {
         if (!pom.all("modules").isEmpty()
                 || pom.all("profiles").stream()

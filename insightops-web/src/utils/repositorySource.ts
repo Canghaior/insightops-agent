@@ -8,6 +8,7 @@ const excludedPaths = new Set([
 ])
 const excludedNames = new Set(['.npmrc', '.pypirc', '.netrc', 'id_rsa', 'id_ed25519'])
 const binaryOrKey = /\.(?:pem|key|p12|pfx|jks|keystore|class|jar|war|exe|dll|so|dylib|o|a|pdb|png|jpe?g|gif|webp|ico|bmp|pdf|zip|gz|xz|bz2|7z|rar|tar|woff2?|ttf|mp[34]|mov|webm)$/i
+const generatedLog = /\.log(?:\.\d[\d.-]*)?$/
 
 interface RepositoryFile { path: string; file: File }
 interface FilePart { path: string; index: number; last: boolean; content: string }
@@ -34,7 +35,7 @@ function hasControlCharacters(value: string, allowWhitespace = false) {
 function included(parts: string[], name: string) {
   const filename = name.toLowerCase()
   return !parts.some(part => excludedPaths.has(part.toLowerCase()))
-    && !excludedNames.has(filename) && !binaryOrKey.test(filename)
+    && !excludedNames.has(filename) && !binaryOrKey.test(filename) && !generatedLog.test(filename)
     && !filename.endsWith('.env') && (!filename.startsWith('.env.') || filename.endsWith('.example'))
 }
 
@@ -93,14 +94,15 @@ async function* decodeText(file: File): AsyncGenerator<string> {
 
 async function* fileParts({ path, file }: RepositoryFile): AsyncGenerator<FilePart> {
   if (file.size <= maxPartCharacters) {
+    const bytes = await file.arrayBuffer()
+    let decoded: string
     try {
-      const bytes = await file.arrayBuffer()
-      const decoded = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
-      if (!hasControlCharacters(decoded, true)) {
-        yield { path, index: 0, last: true, content: decoded.replace(/\r\n?/g, '\n') }
-      }
-    } catch (reason) {
-      if (!(reason instanceof TypeError)) throw reason
+      decoded = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+    } catch {
+      return
+    }
+    if (!hasControlCharacters(decoded, true)) {
+      yield { path, index: 0, last: true, content: decoded.replace(/\r\n?/g, '\n') }
     }
     return
   }
@@ -134,16 +136,21 @@ export async function* repositoryBatches(selection: RepositorySelection): AsyncG
   let entries: string[] = []
   let batchBytes = 2
   for (const candidate of selection.files) {
-    for await (const part of fileParts(candidate)) {
-      const serialized = JSON.stringify(part)
-      const bytes = encoder.encode(serialized).length + 1
-      if (entries.length === maxBatchParts || batchBytes + bytes > maxBatchBytes) {
-        yield new Blob(['[', entries.join(','), ']'], { type: 'application/json' })
-        entries = []
-        batchBytes = 2
+    try {
+      for await (const part of fileParts(candidate)) {
+        const serialized = JSON.stringify(part)
+        const bytes = encoder.encode(serialized).length + 1
+        if (entries.length === maxBatchParts || batchBytes + bytes > maxBatchBytes) {
+          yield new Blob(['[', entries.join(','), ']'], { type: 'application/json' })
+          entries = []
+          batchBytes = 2
+        }
+        entries.push(serialized)
+        batchBytes += bytes
       }
-      entries.push(serialized)
-      batchBytes += bytes
+    } catch (cause) {
+      if (!(cause instanceof DOMException || cause instanceof TypeError)) throw cause
+      throw new Error(`无法读取文件「${candidate.path}」。请重新选择项目目录后重试。`, { cause })
     }
   }
   if (entries.length) yield new Blob(['[', entries.join(','), ']'], { type: 'application/json' })

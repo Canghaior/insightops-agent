@@ -126,7 +126,7 @@ async function launch() {
         <strong>{{ selection.rootName }}</strong> · {{ selection.files.length }} 个候选文件
         <span v-if="selection.ignored"> · 跳过 {{ selection.ignored }} 个文件</span>
       </p>
-      <p class="hint">分批导入 UTF-8 文本。会跳过常见依赖、构建产物、二进制文件、环境变量文件和密钥文件。</p>
+      <p class="hint">分批导入 UTF-8 文本。会跳过常见依赖、构建产物、运行日志、二进制文件、环境变量文件和密钥文件。</p>
       <label>希望重点分析什么（选填）
         <textarea
           v-model="focus" :disabled="busy" rows="3" maxlength="1000"

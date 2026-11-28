@@ -101,6 +101,26 @@ class LocalRepositoryFilesTest {
     }
 
     @Test
+    void readsMultiplePathRangesWithByteAccurateHashesDuringAnalysis() throws Exception {
+        var root = temporary.toRealPath();
+        var folder = Files.createDirectories(root.resolve("src/main"));
+        Path first = Files.writeString(folder.resolve("One.java"), "line 1\r\nline 2\r\n");
+        Path second = Files.writeString(folder.resolve("Two.java"), "line 3\n");
+        var tools = new LocalAgentTools(new ObjectMapper(), new LocalRepositoryFiles(root, List.of()), () -> Map.of());
+
+        var result = tools.call(new PlannedToolCall("read-many", "read_files", """
+                {"files":[{"path":"src/main/One.java","fromLine":2,"toLine":2},{"path":"src/main/Two.java"}]}
+                """), false);
+        assertThat(result.ok()).isTrue();
+        assertThat(result.result()).isEqualTo(List.of(
+                new LocalRepositoryFiles.Excerpt("src/main/One.java", LocalWorkspaces.sha(Files.readAllBytes(first)),
+                        2, 2, 2, "line 2", false),
+                new LocalRepositoryFiles.Excerpt("src/main/Two.java", LocalWorkspaces.sha(Files.readAllBytes(second)),
+                        1, 1, 1, "line 3", false)));
+        assertThat(tools.call(new PlannedToolCall("empty-batch", "read_files", "{\"files\":[]}"), false).ok()).isFalse();
+    }
+
+    @Test
     void toolsCannotRequestWritesInTheReadOnlyPhaseOrSupplyRawMavenCommands() throws Exception {
         Path workspace = Files.createDirectory(temporary.resolve("workspace")).toRealPath();
         var json = new ObjectMapper();

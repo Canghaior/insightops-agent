@@ -36,6 +36,12 @@ final class LocalAgentTools {
             {"type":"object","properties":{"path":{"type":"string"},"fromLine":{"type":"integer"},
             "toLine":{"type":"integer"}},"required":["path"],"additionalProperties":false}
             """);
+    private static final FunctionDefinition READ_FILES = function("read_files",
+            "一次读取已知路径的 1 至 6 个文本片段，返回每个片段及其准确 SHA-256。可在同一请求中读取一个文件的不同范围。", """
+            {"type":"object","properties":{"files":{"type":"array","minItems":1,"maxItems":6,"items":{
+            "type":"object","properties":{"path":{"type":"string"},"fromLine":{"type":"integer"},"toLine":{"type":"integer"}},
+            "required":["path"],"additionalProperties":false}}},"required":["files"],"additionalProperties":false}
+            """);
     private static final FunctionDefinition WRITE = function("write_file",
             "实际写入单个授权文件。修改时先读并使用准确旧哈希。提供 oldText 时将该唯一原文替换为 content。省略 oldText 时 content 为完整文件。新建时 expectedSha256 传空字符串。已有测试文件不可覆盖。", """
             {"type":"object","properties":{"path":{"type":"string"},"expectedSha256":{"type":"string"},
@@ -66,7 +72,8 @@ final class LocalAgentTools {
     }
 
     static List<FunctionDefinition> definitions(boolean edit) {
-        return edit ? List.of(LIST, SEARCH, READ, WRITE, WRITE_FILES, TEST) : List.of(LIST, SEARCH, READ);
+        return edit ? List.of(LIST, SEARCH, READ, READ_FILES, WRITE, WRITE_FILES, TEST)
+                : List.of(LIST, SEARCH, READ, READ_FILES);
     }
 
     Output call(PlannedToolCall call, boolean editing) throws IOException {
@@ -86,10 +93,16 @@ final class LocalAgentTools {
                     keys(args, "directory", "query", "page");
                     yield files.search(text(args, "directory", ""), text(args, "query", null), integer(args, "page", 1));
                 }
-                case "read_file" -> {
-                    keys(args, "path", "fromLine", "toLine");
-                    int first = integer(args, "fromLine", 1);
-                    yield files.read(text(args, "path", null), first, integer(args, "toLine", first + 199));
+                case "read_file" -> read(args);
+                case "read_files" -> {
+                    keys(args, "files");
+                    var list = args.path("files");
+                    if (!list.isArray() || list.isEmpty() || list.size() > 6) {
+                        throw new IllegalArgumentException("需要 1 至 6 个读取片段。");
+                    }
+                    var excerpts = new ArrayList<LocalRepositoryFiles.Excerpt>();
+                    for (var item : list) excerpts.add(read(item));
+                    yield List.copyOf(excerpts);
                 }
                 case "write_file" -> files.writeAll(List.of(edit(args))).getFirst();
                 case "run_maven_tests" -> {
@@ -117,6 +130,12 @@ final class LocalAgentTools {
         } catch (IllegalArgumentException e) {
             return error(e.getMessage());
         }
+    }
+
+    private LocalRepositoryFiles.Excerpt read(JsonNode args) throws IOException {
+        keys(args, "path", "fromLine", "toLine");
+        int first = integer(args, "fromLine", 1);
+        return files.read(text(args, "path", null), first, integer(args, "toLine", first + 199));
     }
 
     private static LocalRepositoryFiles.Edit edit(JsonNode args) {

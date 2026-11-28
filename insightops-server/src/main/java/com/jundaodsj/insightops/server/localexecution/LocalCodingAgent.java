@@ -6,6 +6,7 @@ import com.jundaodsj.insightops.model.application.AgentPlanningModelGateway;
 import com.jundaodsj.insightops.model.application.AgentPlanningModelGateway.AgentPlanRequest;
 import com.jundaodsj.insightops.model.application.AgentPlanningModelGateway.AgentPlanResponse;
 import com.jundaodsj.insightops.model.application.AgentPlanningModelGateway.Continuation;
+import com.jundaodsj.insightops.model.application.AgentPlanningModelGateway.FunctionDefinition;
 import com.jundaodsj.insightops.model.application.AgentPlanningModelGateway.ToolExchange;
 import com.jundaodsj.insightops.model.application.ModelCallException;
 import com.jundaodsj.insightops.model.application.ResearchModel;
@@ -16,6 +17,7 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
@@ -64,8 +66,8 @@ final class LocalCodingAgent {
 
     String analyze(LocalRunStore.Run input, TaskVersion task, LocalAgentTools tools) throws IOException {
         String prompt = taskPrompt(input, task) + """
-                \n阶段是只读分析。先通过工具列举并实际读取相关项目文件与原有测试，按任务需要读取 POM。
-                找到对应的实现、测试、拟变更文件和验证条件后，输出简明计划并结束本阶段。不要先虚构代码或执行结果。
+                \n阶段是只读分析。任务列出明确路径时，用 read_files 批量读源码和测试片段，按需要读 POM。
+                发现缺失路径时再列目录或搜索。找到对应的实现、测试和验证条件后，直接输出简明计划并结束本阶段。
                 """;
         return phase("analysis", prompt, false, ANALYSIS_ROUNDS, tools);
     }
@@ -74,7 +76,7 @@ final class LocalCodingAgent {
                 LocalBuildEvidence.Observed baseline) throws IOException {
         String prompt = taskPrompt(input, task) + "\n此前的只读计划\n" + limit(plan, 6000) +
                 "\n实际基线结果\n" + json.writeValueAsString(baseline.observation()) + """
-                \n阶段是执行。再读取涉及的当前文件，取得准确旧 SHA-256，通过 write_file 实际编辑或创建单个文件。
+                \n阶段是执行。用 read_files 批量读取待改文件的片段和准确旧 SHA-256，通过 write_file 实际编辑或创建单个文件。
                 修改大文件时，仅提供能唯一定位的原文 oldText 和替换片段 content。继续编辑同一文件时使用上次返回的新哈希。
                 需要联动修改多个文件时可以一次调用 write_files，全部哈希核对后写入。搜索和目录可用 nextPage 翻页。
                 需要回归用例时写新的测试文件，已有测试文件必须保留。完成代码改动后调用 run_maven_tests，阅读实际结果，
@@ -95,7 +97,8 @@ final class LocalCodingAgent {
         for (int index = 1; index <= rounds; index++) {
             requireActive(active);
             ensureBudget();
-            var request = new AgentPlanRequest(SYSTEM, prompt, history, definitions, 0.0, edit ? 3600 : 1800,
+            var roundTools = !edit && readFile && index == rounds ? List.<FunctionDefinition>of() : definitions;
+            var request = new AgentPlanRequest(SYSTEM, prompt, history, roundTools, 0.0, edit ? 3600 : 1800,
                     null, model, continuation);
             AgentPlanResponse response;
             try {
@@ -130,7 +133,7 @@ final class LocalCodingAgent {
                 var exchange = new ToolExchange(call, json.writeValueAsString(outcome));
                 history.add(exchange);
                 seen.put(call.id(), exchange);
-                if (call.name().equals("read_file") && outcome.ok()) readFile = true;
+                if (("read_file".equals(call.name()) || "read_files".equals(call.name())) && outcome.ok()) readFile = true;
                 records.event(run, "TOOL_RESULT", call.name(), Map.of("phase", phase, "callId", call.id(), "output", outcome));
             }
         }

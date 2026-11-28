@@ -48,15 +48,44 @@ class LocalWorkspacesTest {
         var files = new LocalRepositoryFiles(checkout, List.of("src/test/"));
         files.write("src/test/java/NewTest.java", "", "class NewTest {}\n");
         Files.writeString(checkout.resolve("src/main/java/Rule.java"), "class Rule { int candidate; }\n");
-        assertThat(new String(workspaces.diff(checkout, LocalProcess.ACTIVE), java.nio.charset.StandardCharsets.UTF_8))
+        byte[] firstPatch = workspaces.diff(checkout, LocalProcess.ACTIVE);
+        assertThat(new String(firstPatch, java.nio.charset.StandardCharsets.UTF_8))
                 .contains("new file mode", "src/test/java/NewTest.java", "+class NewTest {}");
-        var tests = workspaces.newTestFiles(checkout, LocalProcess.ACTIVE);
+        var tests = workspaces.newTestFiles(checkout, "HEAD", LocalProcess.ACTIVE);
         assertThat(tests).containsExactly("src/test/java/NewTest.java");
-        var replay = workspaces.withNewTests(checkout, entry.revision(), run.resolve("replay"), tests, LocalProcess.ACTIVE);
+        var replay = workspaces.withNewTests(checkout, entry.revision(), run.resolve("replay"), new byte[0], tests, LocalProcess.ACTIVE);
         assertThat(Files.readString(replay.root().resolve("src/main/java/Rule.java"))).isEqualTo("class Rule {}\n");
         assertThat(Files.readString(replay.root().resolve(tests.getFirst()))).isEqualTo("class NewTest {}\n");
         assertThat(Files.readString(source)).startsWith("// unsaved by user");
         assertThat(Files.exists(repository.resolve("src/test/java/NewTest.java"))).isFalse();
+
+        // A change in the parent's working directory is not part of its saved patch.
+        Files.writeString(checkout.resolve("src/main/java/Rule.java"), "class Rule { int unsaved; }\n");
+        var resumed = workspaces.prepare(checkout, entry.revision(), LocalWorkspaces.sha(Files.readAllBytes(pom)),
+                Files.createDirectory(data.resolve("next-run")), LocalProcess.ACTIVE);
+        assertThat(Files.readString(resumed.resolve("src/main/java/Rule.java"))).isEqualTo("class Rule {}\n");
+        String start = workspaces.replay(resumed, firstPatch, LocalProcess.ACTIVE);
+        assertThat(Files.readString(resumed.resolve("src/main/java/Rule.java"))).contains("int candidate");
+        assertThat(workspaces.diff(resumed, LocalProcess.ACTIVE)).isEqualTo(firstPatch);
+        assertThat(workspaces.stagedDiff(resumed, start, LocalProcess.ACTIVE)).isEmpty();
+
+        Files.writeString(resumed.resolve("src/main/java/Rule.java"), "class Rule { int candidate; int resumed; }\n");
+        var nextFiles = new LocalRepositoryFiles(resumed, List.of("src/test/"));
+        nextFiles.write("src/test/java/NextTest.java", "", "class NextTest {}\n");
+        assertThat(new String(workspaces.diff(resumed, LocalProcess.ACTIVE), java.nio.charset.StandardCharsets.UTF_8))
+                .contains("NewTest.java", "NextTest.java", "int resumed");
+        assertThat(new String(workspaces.stagedDiff(resumed, start, LocalProcess.ACTIVE), java.nio.charset.StandardCharsets.UTF_8))
+                .contains("NextTest.java", "int resumed").doesNotContain("NewTest.java");
+        assertThat(workspaces.changedPaths(resumed, start, LocalProcess.ACTIVE))
+                .containsExactly("src/main/java/Rule.java", "src/test/java/NextTest.java");
+        var nextTests = workspaces.newTestFiles(resumed, start, LocalProcess.ACTIVE);
+        assertThat(nextTests).containsExactly("src/test/java/NextTest.java");
+        var nextReplay = workspaces.withNewTests(resumed, entry.revision(), resumed.getParent().resolve("replay"),
+                firstPatch, nextTests, LocalProcess.ACTIVE);
+        assertThat(Files.readString(nextReplay.root().resolve("src/main/java/Rule.java")))
+                .contains("int candidate").doesNotContain("int resumed", "int unsaved");
+        assertThat(Files.exists(nextReplay.root().resolve("src/test/java/NewTest.java"))).isTrue();
+        assertThat(Files.exists(nextReplay.root().resolve("src/test/java/NextTest.java"))).isTrue();
 
         var mismatch = Files.createDirectory(data.resolve("wrong-pom"));
         assertThatThrownBy(() -> workspaces.prepare(tenant, entry, "0".repeat(64), mismatch, LocalProcess.ACTIVE))

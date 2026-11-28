@@ -2,6 +2,7 @@ package com.jundaodsj.insightops.server.localexecution;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jundaodsj.insightops.identity.application.ActorContext;
@@ -20,16 +21,25 @@ import java.util.UUID;
 final class LocalRunStore {
     enum Status { QUEUED, ANALYZING, BASELINE, EDITING, TESTING, SUCCEEDED, FAILED, BLOCKED, CANCELLED, INTERRUPTED }
 
+    record Continuation(UUID runId, String patchSha256, int round) {}
+    record ContinueCommand(UUID requestId, String instruction) {}
+
     record Command(UUID requestId, String workspace, String sourceRevision, String modelChoice,
                    String instruction, List<String> writeScopes,
-                   @JsonInclude(JsonInclude.Include.NON_NULL) LocalBuildPlan buildPlan) {
+                   @JsonInclude(JsonInclude.Include.NON_NULL) LocalBuildPlan buildPlan,
+                   @JsonInclude(JsonInclude.Include.NON_NULL) Continuation continuation) {
         LocalBuildPlan effectivePlan() { return buildPlan == null ? LocalBuildPlan.ALL : buildPlan; }
+        int round() { return continuation == null ? 1 : continuation.round(); }
     }
 
     record Run(UUID id, UUID reportId, UUID taskVersionId, UUID actorId, UUID workspaceId, UUID baselineId,
                int baselineVersion, String pomSha256, Command input, Status status, Instant createdAt, Instant updatedAt,
                Instant finishedAt, boolean cancelRequested, String note, UUID verificationId, String patchSha256) {
         boolean finished() { return finishedAt != null; }
+        @JsonProperty("canContinue")
+        boolean canContinue() {
+            return finished() && patchSha256 != null && (status == Status.SUCCEEDED || status == Status.FAILED);
+        }
     }
 
     record Event(long sequence, String type, String message, Map<String, Object> details, Instant createdAt) {}

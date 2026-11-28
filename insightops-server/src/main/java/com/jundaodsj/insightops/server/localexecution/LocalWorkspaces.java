@@ -20,6 +20,7 @@ import java.util.function.BooleanSupplier;
 
 final class LocalWorkspaces {
     static final int MAX_PATCH = 1024 * 1024;
+    static final int MAX_ROUND_PATCH = 2 * MAX_PATCH;
     static final int MAX_FILES = 6000;
     static final long MAX_SOURCE_BYTES = 96L * 1024 * 1024;
     private static final Duration GIT_TIMEOUT = Duration.ofSeconds(45);
@@ -83,8 +84,11 @@ final class LocalWorkspaces {
     }
 
     Path prepare(UUID tenant, Workspace frozen, String expectedPom, Path runDirectory, BooleanSupplier active) throws IOException {
-        var source = registered(tenant, frozen.id());
-        var root = checkout(source, frozen.revision(), runDirectory.resolve("workspace"), active);
+        return prepare(registered(tenant, frozen.id()), frozen.revision(), expectedPom, runDirectory, active);
+    }
+
+    Path prepare(Path source, String revision, String expectedPom, Path runDirectory, BooleanSupplier active) throws IOException {
+        var root = checkout(source, revision, runDirectory.resolve("workspace"), active);
         Path pom = root.resolve("pom.xml");
         if (!Files.isRegularFile(pom, LinkOption.NOFOLLOW_LINKS) || Files.size(pom) > MAX_PATCH) {
             throw new IllegalArgumentException("指定提交缺少受支持的根 pom.xml。");
@@ -111,16 +115,31 @@ final class LocalWorkspaces {
         return root;
     }
 
+    String replay(Path root, byte[] patch, BooleanSupplier active) throws IOException {
+        if (patch.length == 0) return "HEAD";
+        var original = Files.createTempFile(root.getParent(), "previous-", ".patch");
+        try {
+            Files.write(original, patch);
+            git(root, active, 16_000, "apply", "--index", "--", original.toString());
+            var tree = git(root, active, 500, "write-tree").text().strip();
+            checkTree(root, tree, active);
+            return tree;
+        } finally {
+            Files.deleteIfExists(original);
+        }
+    }
+
     // diff() already staged the final candidate. Replay only newly added test sources and fixtures.
-    List<String> newTestFiles(Path candidate, BooleanSupplier active) throws IOException {
+    List<String> newTestFiles(Path candidate, String start, BooleanSupplier active) throws IOException {
         var names = git(candidate, active, MAX_PATCH, "diff", "--cached", "--diff-filter=A", "--name-only", "-z",
-                "HEAD", "--", "src/test/").text();
+                start, "--", "src/test/").text();
         return names.isEmpty() ? List.of() : List.of(names.split("\0"));
     }
 
     LocalRepositoryFiles withNewTests(Path candidate, String revision, Path destination,
-                                     List<String> names, BooleanSupplier active) throws IOException {
+                                     byte[] inherited, List<String> names, BooleanSupplier active) throws IOException {
         var root = checkout(candidate, revision, destination, active);
+        replay(root, inherited, active);
         for (String name : names) {
             var from = candidate.resolve(name).normalize();
             var to = root.resolve(name).normalize();
@@ -140,8 +159,22 @@ final class LocalWorkspaces {
 
     byte[] diff(Path root, BooleanSupplier active) throws IOException {
         git(root, active, 14_000, "add", "--all", "--force", "--", ".");
-        return git(root, active, MAX_PATCH, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-color",
-                "--binary", "--full-index", "HEAD", "--", ".").bytes();
+        return stagedDiff(root, "HEAD", MAX_PATCH, active);
+    }
+
+    byte[] stagedDiff(Path root, String start, BooleanSupplier active) throws IOException {
+        return stagedDiff(root, start, MAX_ROUND_PATCH, active);
+    }
+
+    private byte[] stagedDiff(Path root, String start, int limit, BooleanSupplier active) throws IOException {
+        return git(root, active, limit, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-color",
+                "--binary", "--full-index", start, "--", ".").bytes();
+    }
+
+    List<String> changedPaths(Path root, String start, BooleanSupplier active) throws IOException {
+        var names = git(root, active, MAX_PATCH, "diff", "--cached", "--no-renames", "--name-only", "-z",
+                start, "--", ".").text();
+        return names.isEmpty() ? List.of() : List.of(names.split("\0"));
     }
 
     private void checkTree(Path root, String revision, BooleanSupplier active) throws IOException {

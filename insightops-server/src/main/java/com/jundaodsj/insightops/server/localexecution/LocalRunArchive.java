@@ -36,13 +36,30 @@ final class LocalRunArchive {
 
     byte[] patch(LocalRunStore.Run run) throws IOException {
         if (run.patchSha256() == null) return new byte[0];
-        var file = artifacts(run.id()).resolve("changes.patch");
-        if (!ordinary(file) || Files.size(file) > LocalWorkspaces.MAX_PATCH) {
+        return verifiedPatch(run.id(), "changes.patch", run.patchSha256(), LocalWorkspaces.MAX_PATCH);
+    }
+
+    byte[] roundPatch(UUID id, String sha) throws IOException {
+        return verifiedPatch(id, "round.patch", sha, LocalWorkspaces.MAX_ROUND_PATCH);
+    }
+
+    private byte[] verifiedPatch(UUID id, String name, String sha, int limit) throws IOException {
+        var file = artifacts(id).resolve(name);
+        if (!ordinary(file) || Files.size(file) > limit) {
             throw new IOException("本次实际补丁原件当前不可用。");
         }
         byte[] data = Files.readAllBytes(file);
-        if (!LocalWorkspaces.sha(data).equals(run.patchSha256())) throw new IOException("本次补丁的 SHA-256 不一致。");
+        if (!LocalWorkspaces.sha(data).equals(sha)) throw new IOException("本次补丁的 SHA-256 不一致。");
         return data;
+    }
+
+    Path workspace(UUID id) throws IOException {
+        var workspace = root.resolve(id.toString()).resolve("workspace");
+        var metadata = workspace.resolve(".git");
+        if (!Files.isDirectory(metadata, LinkOption.NOFOLLOW_LINKS) || !metadata.toRealPath().equals(metadata)) {
+            throw new IOException("上轮已保存的 Git 副本当前不可用。");
+        }
+        return workspace;
     }
 
     byte[] zip(LocalRunStore.Detail detail) throws IOException {

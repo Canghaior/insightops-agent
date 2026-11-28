@@ -174,6 +174,12 @@ final class LocalCodingAgent {
 
     private static String taskPrompt(LocalRunStore.Run run, TaskVersion task) {
         var f = task.fields();
+        var continuation = run.input().continuation();
+        String startingState = continuation == null ? "" : """
+                这是同一任务的第 %d 轮。当前独立副本已恢复上轮累计补丁。
+                上轮运行 %s，补丁 SHA-256 %s。请先实际阅读当前代码，保留上轮已完成的有效改动。
+                基线测试记录来自原冻结提交。本轮候选测试会覆盖继承的改动及你新写入的改动。
+                """.formatted(continuation.round(), continuation.runId(), continuation.patchSha256());
         return """
                 仓库登记键 %s
                 固定 Git 提交 %s
@@ -181,6 +187,7 @@ final class LocalCodingAgent {
                 冻结任务版本 %s
                 授权写入路径 %s
                 冻结构建方案 %s
+                %s
                 用户指令
                 %s
 
@@ -193,7 +200,7 @@ final class LocalCodingAgent {
                 完成条件 %s
                 停止条件 %s
                 """.formatted(run.input().workspace(), run.input().sourceRevision(), run.baselineVersion(), run.pomSha256(),
-                task.id(), run.input().writeScopes(), run.input().effectivePlan().command(), run.input().instruction(), f.question(), f.excerpt(), f.inScope(),
+                task.id(), run.input().writeScopes(), run.input().effectivePlan().command(), startingState, run.input().instruction(), f.question(), f.excerpt(), f.inScope(),
                 f.outOfScope(), f.deliverable(), f.completion(), f.stopConditions());
     }
 

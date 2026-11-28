@@ -48,6 +48,14 @@ class LocalExecutionController {
         return response(request, require(request).start(CurrentAccount.actor(request), reportId, taskVersionId, command));
     }
 
+    @PostMapping("/runs/{runId}/continue")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    ApiResponse<LocalRunStore.Run> continueRun(@PathVariable UUID reportId, @PathVariable UUID taskVersionId,
+                                              @PathVariable UUID runId, @RequestBody LocalRunStore.ContinueCommand command,
+                                              HttpServletRequest request) throws IOException {
+        return response(request, require(request).continueRun(CurrentAccount.actor(request), reportId, taskVersionId, runId, command));
+    }
+
     @GetMapping("/runs/{runId}")
     ApiResponse<LocalRunStore.Detail> detail(@PathVariable UUID reportId, @PathVariable UUID taskVersionId,
                                            @PathVariable UUID runId, HttpServletRequest request) {
@@ -63,7 +71,16 @@ class LocalExecutionController {
     @GetMapping("/runs/{runId}/patch")
     ResponseEntity<byte[]> patch(@PathVariable UUID reportId, @PathVariable UUID taskVersionId, @PathVariable UUID runId,
                                  HttpServletRequest request) throws IOException {
-        byte[] bytes = require(request).patch(CurrentAccount.actor(request), reportId, taskVersionId, runId);
+        return patchResponse(require(request).patch(CurrentAccount.actor(request), reportId, taskVersionId, runId));
+    }
+
+    @GetMapping("/runs/{runId}/round-patch")
+    ResponseEntity<byte[]> roundPatch(@PathVariable UUID reportId, @PathVariable UUID taskVersionId, @PathVariable UUID runId,
+                                     HttpServletRequest request) throws IOException {
+        return patchResponse(require(request).roundPatch(CurrentAccount.actor(request), reportId, taskVersionId, runId));
+    }
+
+    private static ResponseEntity<byte[]> patchResponse(byte[] bytes) {
         return ResponseEntity.ok().contentType(new MediaType("text", "plain", StandardCharsets.UTF_8))
                 .header(HttpHeaders.CACHE_CONTROL, "private, no-store").header("X-Content-Type-Options", "nosniff").body(bytes);
     }

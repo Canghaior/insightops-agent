@@ -17,7 +17,7 @@ export interface LocalRun {
   id: string
   taskVersionId: string
   baselineVersion: number
-  input: LocalExecutionInput
+  input: LocalExecutionInput & { continuation?: { runId: string; patchSha256: string; round: number } }
   status: LocalRunStatus
   createdAt: string
   finishedAt: string | null
@@ -25,6 +25,7 @@ export interface LocalRun {
   note: string
   verificationId: string | null
   patchSha256: string | null
+  canContinue: boolean
 }
 
 export interface LocalRunEvent {
@@ -68,6 +69,11 @@ export async function startLocalExecution(report: string, task: string, input: L
   return (await apiClient.post<{ data: LocalRun }>(`${path(report, task)}/runs`, input, { timeout: 35_000 })).data.data
 }
 
+export async function continueLocalExecution(report: string, task: string, id: string, requestId: string, instruction: string) {
+  return (await apiClient.post<{ data: LocalRun }>(`${runPath(report, task, id)}/continue`, { requestId, instruction },
+    { timeout: 35_000 })).data.data
+}
+
 export async function fetchLocalExecution(report: string, task: string, id: string) {
   return (await apiClient.get<{ data: LocalExecutionDetail }>(runPath(report, task, id))).data.data
 }
@@ -76,8 +82,8 @@ export async function cancelLocalExecution(report: string, task: string, id: str
   return (await apiClient.post<{ data: LocalRun }>(`${runPath(report, task, id)}/cancel`)).data.data
 }
 
-export async function fetchLocalPatch(report: string, task: string, id: string) {
-  return (await apiClient.get<string>(`${runPath(report, task, id)}/patch`, { responseType: 'text' })).data
+export async function fetchLocalPatch(report: string, task: string, id: string, round = false) {
+  return (await apiClient.get<string>(`${runPath(report, task, id)}/${round ? 'round-patch' : 'patch'}`, { responseType: 'text' })).data
 }
 
 export async function fetchLocalEvidence(report: string, task: string, id: string) {

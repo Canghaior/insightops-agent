@@ -55,7 +55,7 @@ class LocalBuildProfilesIT {
         var candidate = maven.run(run, "candidate-1", LocalWorkspaces.sha(patch), files, directory, plan, LocalProcess.ACTIVE);
         Files.write(candidate.artifacts().resolve("change.patch"), patch);
         var replay = workspaces.withNewTests(root, entry.revision(), directory.resolve("replay-source"),
-                workspaces.newTestFiles(root, LocalProcess.ACTIVE), LocalProcess.ACTIVE);
+                new byte[0], workspaces.newTestFiles(root, "HEAD", LocalProcess.ACTIVE), LocalProcess.ACTIVE);
         byte[] tests = workspaces.diff(replay.root(), LocalProcess.ACTIVE);
         var old = maven.run(run, "baseline-with-new-tests", LocalWorkspaces.sha(tests), replay, directory, plan, LocalProcess.ACTIVE);
         Files.write(old.artifacts().resolve("tests-only.patch"), tests);

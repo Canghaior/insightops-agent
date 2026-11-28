@@ -3,19 +3,19 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import type { RouteLocationRaw } from 'vue-router'
 import { displayTime, evidenceError } from '@/api/buildEvidence'
 import type { TaskFields } from '@/api/reportTasks'
-import { cancelLocalExecution, fetchLocalEvidence, fetchLocalExecution, fetchLocalPatch, localExecutionOverview,
+import { cancelLocalExecution, continueLocalExecution, fetchLocalEvidence, fetchLocalExecution, fetchLocalPatch, localExecutionOverview,
   startLocalExecution, type LocalExecutionDetail, type LocalOverview, type LocalRun, type LocalRunEvent,
   type LocalRunStatus, type RegressionComparison } from '@/api/localExecution'
 
 const props = defineProps<{ reportId: string; taskVersionId: string; frozenTask: TaskFields
   initialRunId?: string; reportLocation?: RouteLocationRaw; scopePaths?: string[] }>()
-const emit = defineEmits<{ completed: [] }>()
+const emit = defineEmits<{ started: [id: string]; completed: [] }>()
 const statusLabels: Record<LocalRunStatus, string> = {
   QUEUED: '已受理', ANALYZING: '分析工程', BASELINE: '验证原始版本', EDITING: '试改与核对', TESTING: '测试候选版本',
   SUCCEEDED: '候选测试通过', FAILED: '候选未通过', BLOCKED: '执行受阻', CANCELLED: '已取消', INTERRUPTED: '执行中断',
 }
 const tools: Record<string, string> = {
-  list_files: '列出项目文件', search_code: '搜索代码', read_file: '读取文件', write_file: '实际写入文件',
+  list_files: '列出项目文件', search_code: '搜索代码', read_file: '读取文件', read_files: '读取多份文件', write_file: '实际写入文件',
   write_files: '成组写入文件', run_maven_tests: '运行 Maven',
 }
 const overview = ref<LocalOverview>()
@@ -34,17 +34,29 @@ const classNames = ref('')
 const tests = computed(() => [...new Set(classNames.value.trim().split(/[\s,，]+/).filter(Boolean))])
 const validTests = computed(() => !selectedClasses.value || (tests.value.length > 0 && tests.value.length <= 12
   && tests.value.every(name => name.length <= 160 && /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/.test(name))))
-const patch = ref('')
+const patch = ref<{ title: string; content: string }>()
+const editingContinuation = ref(false)
+const continuationInstruction = ref('')
 const error = ref('')
 const busy = ref(false)
 const downloadBusy = ref(false)
 const workspace = computed(() => overview.value?.workspaces.find(item => item.id === selectedWorkspace.value))
+const activeRun = computed(() => overview.value?.runs.find(run => !run.finishedAt))
 const canStart = computed(() => overview.value?.taskReady && workspace.value && selectedModel.value &&
-  instruction.value.trim() && scopes.value.trim() && validTests.value && !overview.value.runs.some(run => !run.finishedAt))
+  instruction.value.trim() && scopes.value.trim() && validTests.value && !activeRun.value)
+const canContinue = computed(() => overview.value?.taskReady && current.value?.run.canContinue && !activeRun.value)
 const builds = computed(() => current.value?.events.filter(event => event.type === 'BUILD') ?? [])
 const plan = computed(() => current.value?.events.find(event => event.type === 'PLAN'))
 const regression = computed(() => current.value?.events.find(event => event.type === 'REGRESSION')?.details.comparison as RegressionComparison | undefined)
 const writes = computed(() => current.value?.events.filter(event => event.type === 'TOOL_RESULT' && ['write_file', 'write_files'].includes(event.message)) ?? [])
+const roundFiles = computed(() => current.value?.events.find(event => event.type === 'ROUND_CHANGES')?.details.paths as string[] | undefined)
+const stopped = computed(() => current.value?.events.find(event => event.type === 'LIMIT')?.message)
+const note = computed(() => {
+  const message = current.value?.run.note ?? ''
+  return stopped.value ? message.replace(stopped.value, '').trim() : message
+})
+const round = (run: LocalRun) => run.input.continuation?.round ?? 1
+const runStatus = (run: LocalRun) => run.note?.startsWith('本轮没有产生新改动') ? '本轮无新改动' : statusLabels[run.status]
 let timer: ReturnType<typeof globalThis.setTimeout> | undefined
 let disposed = false
 let selection = 0
@@ -79,7 +91,9 @@ async function inspect(id: string) {
   globalThis.clearTimeout(timer)
   selectedRun.value = id
   current.value = undefined
-  patch.value = ''
+  patch.value = undefined
+  editingContinuation.value = false
+  continuationInstruction.value = ''
   error.value = ''
   if (id) await poll(id, token)
 }
@@ -109,18 +123,31 @@ async function start() {
   const data = { workspace: workspace.value.id, sourceRevision: workspace.value.revision, modelChoice: selectedModel.value,
     instruction: instruction.value.trim(), writeScopes: scopes.value.split(/\r?\n/).map(item => item.trim()).filter(Boolean),
     ...(selectedClasses.value ? { buildPlan: { mode: 'SELECTED_CLASSES' as const, testClasses: tests.value } } : {}) }
-  const key = JSON.stringify(data)
+  await submitRun(JSON.stringify(data), requestId => startLocalExecution(props.reportId, props.taskVersionId, { ...data, requestId }),
+    '本地试改未能启动。')
+}
+
+async function resume() {
+  const id = current.value?.run.id
+  if (!id || !canContinue.value || busy.value) return
+  const instruction = continuationInstruction.value.trim()
+  await submitRun(JSON.stringify([id, instruction]), requestId =>
+    continueLocalExecution(props.reportId, props.taskVersionId, id, requestId, instruction), '续跑未能启动。')
+}
+
+async function submitRun(key: string, submit: (requestId: string) => Promise<LocalRun>, fallback: string) {
   if (lastAttempt?.key !== key) lastAttempt = { key, id: globalThis.crypto.randomUUID() }
   error.value = ''
   busy.value = true
   try {
-    const run = await startLocalExecution(props.reportId, props.taskVersionId, { ...data, requestId: lastAttempt.id })
+    const run = await submit(lastAttempt.id)
     if (disposed) return
     lastAttempt = undefined
     remember(run)
+    emit('started', run.id)
     await inspect(run.id)
   } catch (cause) {
-    if (!disposed) error.value = evidenceError(cause, '本地试改未能启动。')
+    if (!disposed) error.value = evidenceError(cause, fallback)
   } finally { busy.value = false }
 }
 
@@ -137,12 +164,12 @@ async function cancel() {
   } finally { busy.value = false }
 }
 
-async function showPatch() {
+async function showPatch(roundOnly: boolean) {
   const id = current.value?.run.id
   if (!id) return
   try {
-    const content = await fetchLocalPatch(props.reportId, props.taskVersionId, id)
-    if (current.value?.run.id === id) patch.value = content
+    const content = await fetchLocalPatch(props.reportId, props.taskVersionId, id, roundOnly)
+    if (current.value?.run.id === id) patch.value = { title: roundOnly ? '本轮补丁' : '累计补丁', content }
   } catch (cause) { error.value = evidenceError(cause, '暂时无法查看补丁。') }
 }
 
@@ -206,20 +233,42 @@ function written(event: LocalRunEvent) {
     </details>
 
     <p v-if="error" class="stream-error" role="alert">{{ error }}</p>
-    <label v-if="overview.runs.length">本地运行记录
+    <label v-if="overview.runs.length">试改轮次
       <select :value="selectedRun" @change="inspect(($event.target as HTMLSelectElement).value)">
-        <option v-for="item in overview.runs" :key="item.id" :value="item.id">{{ statusLabels[item.status] }} · {{ item.input.workspace }} · {{ displayTime(item.createdAt) }}</option>
+        <option v-for="item in overview.runs" :key="item.id" :value="item.id">第 {{ round(item) }} 轮 · {{ runStatus(item) }} · {{ item.input.workspace }} · {{ displayTime(item.createdAt) }}</option>
       </select>
     </label>
     <article v-if="current" class="execution-detail">
-      <div role="status" aria-live="polite"><strong>{{ statusLabels[current.run.status] }}</strong><span v-if="current.run.cancelRequested && !current.run.finishedAt"> · 已请求取消</span><p>{{ current.run.note }}</p></div>
+      <div role="status" aria-live="polite">
+        <strong>第 {{ round(current.run) }} 轮 · {{ runStatus(current.run) }}</strong>
+        <span v-if="current.run.cancelRequested && !current.run.finishedAt"> · 已请求取消</span>
+        <p v-if="stopped" class="round-limit">{{ stopped }}</p>
+        <p v-if="note">{{ note }}</p>
+      </div>
       <p class="revision">任务基线 v{{ current.run.baselineVersion }} · {{ current.run.input.modelChoice }} · <code>{{ current.run.input.sourceRevision }}</code></p>
+      <div v-if="current.run.input.continuation || current.run.canContinue" class="actions">
+        <button v-if="current.run.input.continuation" type="button" class="secondary-button"
+          @click="inspect(current.run.input.continuation.runId)">查看上轮</button>
+        <button v-if="current.run.canContinue" type="button" class="send-button" :disabled="busy || !canContinue"
+          :aria-expanded="editingContinuation" @click="editingContinuation = !editingContinuation">继续试改</button>
+      </div>
+      <form v-if="editingContinuation" class="continue-form" aria-label="继续试改" @submit.prevent="resume">
+        <label>续跑说明 <textarea v-model="continuationInstruction" :maxlength="6000" rows="3"
+          placeholder="填写这轮接着改什么，留空沿用上一轮指令。" /></label>
+        <p class="hint">从第 {{ round(current.run) }} 轮保存的补丁开始，沿用该轮的写入范围、模型和测试方案。</p>
+        <button type="submit" class="send-button" :disabled="busy || !canContinue">开始下一轮</button>
+      </form>
       <button v-if="!current.run.finishedAt" type="button" class="secondary-button" :disabled="busy || current.run.cancelRequested" @click="cancel">取消本地执行</button>
       <details v-if="plan"><summary>查看工程分析和试改计划</summary><pre>{{ plan.details.text }}</pre></details>
-      <ul v-if="writes.length" aria-label="实际文件改动"><li v-for="event in writes" :key="event.sequence">{{ written(event) }}</li></ul>
+      <section v-if="roundFiles" aria-label="本轮文件改动">
+        <h6>本轮文件改动</h6>
+        <ul v-if="roundFiles.length"><li v-for="path in roundFiles" :key="path"><code>{{ path }}</code></li></ul>
+        <p v-else>本轮无新增改动。</p>
+      </section>
+      <ul v-else-if="writes.length" aria-label="实际文件改动"><li v-for="event in writes" :key="event.sequence">{{ written(event) }}</li></ul>
       <ul v-if="builds.length" aria-label="实际构建结果">
         <li v-for="event in builds" :key="event.sequence">
-          <strong>{{ event.message }}</strong> · {{ buildSummary(event) }}
+          <strong>{{ event.message }}</strong><span v-if="typeof event.details.passed === 'boolean'"> · {{ event.details.passed ? '通过' : '未通过' }}</span> · {{ buildSummary(event) }}
           <code v-if="Array.isArray(event.details.command)">{{ event.details.command.join(' ') }}</code>
         </li>
       </ul>
@@ -243,12 +292,13 @@ function written(event: LocalRunEvent) {
         <details v-for="event in current.events" :key="event.sequence" class="event"><summary>{{ tools[event.message] ?? event.message }} · {{ event.type }} · {{ displayTime(event.createdAt) }}</summary><pre>{{ JSON.stringify(event.details, null, 2) }}</pre></details>
       </details>
       <div v-if="current.run.finishedAt" class="actions">
-        <button v-if="current.run.patchSha256" type="button" class="secondary-button" @click="showPatch">查看实际补丁</button>
+        <button v-if="current.run.patchSha256" type="button" class="secondary-button" @click="showPatch(true)">查看本轮补丁</button>
+        <button v-if="current.run.patchSha256 && current.run.input.continuation" type="button" class="secondary-button" @click="showPatch(false)">查看累计补丁</button>
         <button type="button" class="secondary-button" :disabled="downloadBusy" @click="download">下载本地运行原件</button>
         <RouterLink v-if="reportLocation && current.run.verificationId" :to="reportLocation">查看项目报告与验证</RouterLink>
         <a v-else-if="current.run.verificationId" :href="'#verification-' + current.run.verificationId">查看关联验证</a>
       </div>
-      <pre v-if="patch" aria-label="实际补丁">{{ patch }}</pre>
+      <pre v-if="patch" :aria-label="patch.title">{{ patch.content || '没有文件改动。' }}</pre>
     </article>
   </section>
 </template>
@@ -256,7 +306,10 @@ function written(event: LocalRunEvent) {
 <style scoped>
 .local-execution { display: grid; gap: .75rem; padding: 1rem; border: 1px solid var(--border, #35484a); border-radius: .75rem; }
 .local-execution h5, .local-execution p { margin: 0; }
-.start-form form, .execution-detail { display: grid; gap: .65rem; padding-top: .7rem; }
+.start-form form, .execution-detail, .continue-form { display: grid; gap: .65rem; padding-top: .7rem; }
+.continue-form { padding: .75rem; border: 1px solid var(--border, #35484a); border-radius: .5rem; }
+.round-limit { color: var(--warning, #e7b487); }
+.execution-detail h6 { margin: 0 0 .35rem; }
 .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: .75rem; }
 label { display: grid; gap: .35rem; }
 textarea { resize: vertical; }

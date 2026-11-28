@@ -112,7 +112,7 @@ final class LocalBuildEvidence {
                 "", EXECUTOR, candidate.build().execution().endedAt(), run.input().sourceRevision(),
                 "工作副本补丁 SHA-256 " + patchHash, passed ? "" : "核对候选日志和未通过条件。", List.of(),
                 baselineId, candidateId, false);
-        var file = new EngineeringTaskService.PatchFile("insightops-local-change.patch", patch);
+        var file = patch.length == 0 ? null : new EngineeringTaskService.PatchFile("insightops-local-change.patch", patch);
         return tasks.record(actor, run.reportId(), run.taskVersionId(), fields, file).verificationVersionId();
     }
 

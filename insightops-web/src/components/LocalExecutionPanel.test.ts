@@ -69,3 +69,47 @@ it('renders new test discrimination separately from original coverage and shows 
   expect(summary).toContain('1 组无法区分')
   expect(host.textContent).toContain('mvn -Dtest=MoneyTest test')
 })
+
+it('continues a saved limited run in the same task and shows the delta beside the current build result', async () => {
+  const parent = { ...run, canContinue: true, patchSha256: 'c'.repeat(64),
+    note: '候选 Maven 通过。已达到试改阶段的模型轮次上限。' }
+  const child = { ...parent, id: 'continued', note: '候选 Maven 通过。',
+    input: { ...input, continuation: { runId: parent.id, patchSha256: parent.patchSha256, round: 2 } } }
+  let submittedPath = ''
+  const parentEvents = [{ sequence: 1, type: 'LIMIT', message: '已达到试改阶段的模型轮次上限。', details: {} }]
+  const childEvents = [{ sequence: 2, type: 'ROUND_CHANGES', message: '已保存本轮文件改动', details: { paths: ['src/main/Rule.java'] } },
+    { sequence: 3, type: 'BUILD', message: '候选 Maven 结果', details: { exitCode: 0, passed: true } }]
+  apiClient.defaults.adapter = async config => {
+    let data: unknown
+    if (config.url?.endsWith('/local-execution')) {
+      data = { data: { enabled: true, taskReady: true, workspaces: [], models: [], runs: [parent] } }
+    } else if (config.method === 'post') {
+      submittedPath = config.url ?? ''
+      saved = JSON.parse(config.data)
+      data = { data: child }
+    } else if (config.url?.endsWith('/round-patch')) {
+      data = '+本轮变更'
+    } else {
+      data = { data: config.url?.endsWith('/continued') ? { run: child, events: childEvents } : { run: parent, events: parentEvents } }
+    }
+    return { config, data, headers: {}, status: 200, statusText: 'OK' }
+  }
+  await open('src/main/')
+  const button = (label: string) => [...host.querySelectorAll('button')].find(item => item.textContent?.trim() === label)!
+  expect(host.textContent).toContain('第 1 轮')
+  expect(host.textContent).toContain('模型轮次上限')
+  button('继续试改').click(); await nextTick()
+  const form = host.querySelector<HTMLFormElement>('form[aria-label="继续试改"]')!
+  const goal = form.querySelector('textarea')!
+  goal.value = '沿用上轮改动，补齐校验'; goal.dispatchEvent(new Event('input')); await nextTick()
+  form.dispatchEvent(new Event('submit', { cancelable: true })); await settle()
+  expect(submittedPath).toBe('/reports/report/tasks/versions/task/local-execution/runs/saved/continue')
+  expect(saved).toEqual({ requestId: expect.any(String), instruction: '沿用上轮改动，补齐校验' })
+  expect(host.textContent).toContain('第 2 轮')
+  expect(host.querySelector('[aria-label="本轮文件改动"]')?.textContent).toContain('src/main/Rule.java')
+  expect(host.querySelector('[aria-label="实际构建结果"]')?.textContent).toContain('候选 Maven 结果 · 通过')
+  button('查看本轮补丁').click(); await settle()
+  expect(host.querySelector('[aria-label="本轮补丁"]')?.textContent).toBe('+本轮变更')
+  button('查看上轮').click(); await settle()
+  expect(host.querySelector('article')?.textContent).toContain('已达到试改阶段的模型轮次上限')
+})

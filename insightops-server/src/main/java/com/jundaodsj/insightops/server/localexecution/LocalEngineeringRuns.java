@@ -13,6 +13,8 @@ import com.jundaodsj.insightops.report.application.EngineeringTaskStore.Readines
 import com.jundaodsj.insightops.report.application.EngineeringTaskStore.TaskVersion;
 import com.jundaodsj.insightops.server.businesssystem.EngineeringBaselineService;
 import com.jundaodsj.insightops.server.localexecution.LocalRunStore.Command;
+import com.jundaodsj.insightops.server.localexecution.LocalRunStore.Continuation;
+import com.jundaodsj.insightops.server.localexecution.LocalRunStore.ContinueCommand;
 import com.jundaodsj.insightops.server.localexecution.LocalRunStore.Detail;
 import com.jundaodsj.insightops.server.localexecution.LocalRunStore.Run;
 import com.jundaodsj.insightops.server.localexecution.LocalRunStore.Status;
@@ -48,6 +50,7 @@ final class LocalEngineeringRuns {
     private static final long DATABASE_WORKER_LOCK = 4326153907212011L;
 
     record ModelOption(String id, String label, String provider) {}
+    private record RoundStart(String tree, byte[] inheritedPatch) {}
     record Overview(boolean enabled, boolean taskReady, List<LocalWorkspaces.Workspace> workspaces,
                     List<ModelOption> models, List<Run> runs) {
         static Overview disabled() { return new Overview(false, false, List.of(), List.of(), List.of()); }
@@ -141,16 +144,42 @@ final class LocalEngineeringRuns {
     }
 
     Run start(ActorContext actor, UUID report, UUID taskId, Command raw) throws IOException {
+        if (raw != null && raw.continuation() != null) {
+            throw new IllegalArgumentException("请从已保存的本地运行继续试改。");
+        }
+        return enqueue(actor, report, taskId, validated(raw), null);
+    }
+
+    Run continueRun(ActorContext actor, UUID report, UUID taskId, UUID runId, ContinueCommand raw) throws IOException {
+        if (raw == null || raw.requestId() == null) throw new IllegalArgumentException("续跑需要有效的请求标识。");
+        Run parent = lookup(actor, report, taskId, runId);
+        if (!parent.canContinue()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "本轮尚无可继续的已保存补丁。");
+        }
+        Command origin = parent.input();
+        String instruction = raw.instruction() == null || raw.instruction().isBlank()
+                ? origin.instruction() : raw.instruction();
+        var continuation = new Continuation(parent.id(), parent.patchSha256(), origin.round() + 1);
+        var input = new Command(raw.requestId(), origin.workspace(), origin.sourceRevision(), origin.modelChoice(),
+                instruction, origin.writeScopes(), origin.buildPlan(), continuation);
+        return enqueue(actor, report, taskId, validated(input), parent);
+    }
+
+    private Run enqueue(ActorContext actor, UUID report, UUID taskId, Command input, Run parent) throws IOException {
         var task = tasks.version(actor, report, taskId);
         if (!ready(task)) throw new IllegalArgumentException("只有已经就绪并绑定了工程基线的任务版本可以本地试改。");
-        Command input = validated(raw);
         var previous = store.request(actor, report, taskId, input.requestId());
         if (previous.isPresent()) return replay(previous.get(), input);
 
         ResearchModel model = catalog.resolve(input.modelChoice());
-        var selected = workspaces.check(actor.workspaceId(), input.workspace(), LocalProcess.ACTIVE);
-        if (!selected.revision().equals(input.sourceRevision())) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "登记仓库提交已变化，请刷新后重新选择起点。");
+        if (parent == null) {
+            var selected = workspaces.check(actor.workspaceId(), input.workspace(), LocalProcess.ACTIVE);
+            if (!selected.revision().equals(input.sourceRevision())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "登记仓库提交已变化，请刷新后重新选择起点。");
+            }
+        } else {
+            archive.patch(parent);
+            archive.workspace(parent.id());
         }
         Snapshot baseline = baselines.detail(actor, task.systemId(), task.engineeringBaselineId());
         if (baseline.baseline().version() != task.engineeringBaselineVersion()) throw new IllegalArgumentException("冻结基线版本不匹配。");
@@ -165,7 +194,7 @@ final class LocalEngineeringRuns {
         var cancelled = new AtomicBoolean();
         cancellations.put(id, cancelled);
         try {
-            worker.execute(() -> execute(actor, task, baseline, run, model, cancelled));
+            worker.execute(() -> execute(actor, task, baseline, run, parent, model, cancelled));
         } catch (RuntimeException e) {
             cancellations.remove(id);
             store.finish(id, Status.INTERRUPTED, "当前进程未能启动本地执行。", null, null, false);
@@ -198,6 +227,17 @@ final class LocalEngineeringRuns {
         return archive.patch(lookup(actor, report, task, run));
     }
 
+    byte[] roundPatch(ActorContext actor, UUID report, UUID task, UUID runId) throws IOException {
+        var detail = detail(actor, report, task, runId);
+        var run = detail.run();
+        if (run.input().continuation() == null) return archive.patch(run);
+        if (run.patchSha256() == null) return new byte[0];
+        String sha = detail.events().stream().filter(event -> event.type().equals("ROUND_CHANGES"))
+                .map(event -> (String) event.details().get("sha256")).findFirst()
+                .orElseThrow(() -> new IOException("本轮增量补丁当前不可用。"));
+        return archive.roundPatch(runId, sha);
+    }
+
     private Run lookup(ActorContext actor, UUID report, UUID task, UUID run) {
         tasks.version(actor, report, task);
         return store.find(actor, report, task, run).orElseThrow(() ->
@@ -217,7 +257,7 @@ final class LocalEngineeringRuns {
         }
         return new Command(raw.requestId(), raw.workspace(), raw.sourceRevision(), raw.modelChoice(),
                 raw.instruction().strip(), LocalRepositoryFiles.writeScopes(raw.writeScopes()),
-                LocalBuildPlan.ALL.equals(raw.effectivePlan()) ? null : raw.buildPlan());
+                LocalBuildPlan.ALL.equals(raw.effectivePlan()) ? null : raw.buildPlan(), raw.continuation());
     }
 
     private static Run replay(Run old, Command input) {
@@ -227,14 +267,14 @@ final class LocalEngineeringRuns {
         return old;
     }
 
-    private void execute(ActorContext actor, TaskVersion task, Snapshot snapshot, Run run, ResearchModel model,
+    private void execute(ActorContext actor, TaskVersion task, Snapshot snapshot, Run run, Run parent, ResearchModel model,
                          AtomicBoolean cancelled) {
         UUID id = run.id();
         BooleanSupplier active = () -> !cancelled.get() && !Thread.currentThread().isInterrupted();
         try {
             if (lookup(actor, run.reportId(), run.taskVersionId(), id).cancelRequested()) cancelled.set(true);
             LocalCodingAgent.requireActive(active);
-            perform(actor, task, snapshot, run, model, active);
+            perform(actor, task, snapshot, run, parent, model, active);
         } catch (LocalCodingAgent.Halt | IllegalArgumentException | IOException e) {
             stop(id, active, visibleError(e), e);
         } catch (RuntimeException e) {
@@ -244,13 +284,15 @@ final class LocalEngineeringRuns {
         }
     }
 
-    private void perform(ActorContext actor, TaskVersion task, Snapshot snapshot, Run run, ResearchModel model,
+    private void perform(ActorContext actor, TaskVersion task, Snapshot snapshot, Run run, Run parent, ResearchModel model,
                          BooleanSupplier active) throws IOException {
         UUID id = run.id();
         var directory = archive.create(id);
         store.stage(id, Status.ANALYZING, "核对 Git 提交和冻结工程原件。");
         var frozen = new LocalWorkspaces.Workspace(run.input().workspace(), run.input().sourceRevision());
-        var root = workspaces.prepare(actor.workspaceId(), frozen, run.pomSha256(), directory, active);
+        var root = parent == null
+                ? workspaces.prepare(actor.workspaceId(), frozen, run.pomSha256(), directory, active)
+                : workspaces.prepare(archive.workspace(parent.id()), frozen.revision(), run.pomSha256(), directory, active);
         verifyFrozenSources(snapshot, root);
         var files = new LocalRepositoryFiles(root, run.input().writeScopes());
         store.event(id, "WORKSPACE", "已建立独立工作副本并核对基线", Map.of("commit", frozen.revision(),
@@ -265,13 +307,19 @@ final class LocalEngineeringRuns {
             throw new LocalCodingAgent.Halt("基线未取得实际测试结果，尚未发起模型分析。" + base.issue());
         }
 
-        store.stage(id, Status.ANALYZING, "基线已实际执行，模型开始阅读项目。");
+        byte[] inherited = parent == null ? new byte[0] : archive.patch(parent);
+        var start = new RoundStart(workspaces.replay(root, inherited, active), inherited);
+        if (parent != null) {
+            store.event(id, "PATCH_RESTORED", "已在新副本恢复上轮补丁", run.input().continuation());
+        }
+        store.stage(id, Status.ANALYZING, parent == null ? "基线已实际执行，模型开始阅读项目。"
+                : "冻结基线测试已执行，上轮补丁已恢复。模型开始阅读续跑起点。");
         var agent = new LocalCodingAgent(gateway, estimator, store, json, id, model, active, modelTokenLimit);
         String plan = agent.analyze(run, task, new LocalAgentTools(json, files, () -> { throw new IllegalStateException(); }));
         store.event(id, "PLAN", "只读分析和试改计划", Map.of("text", plan));
 
         store.stage(id, Status.EDITING, "在独立副本试改，任何改动保留实际差异。");
-        var candidates = new Candidates(actor, run, files, directory, base, active);
+        var candidates = new Candidates(actor, run, files, directory, base, start.tree(), active);
         String limitation = "";
         try {
             String answer = agent.edit(run, task, new LocalAgentTools(json, files, candidates::test), plan, base);
@@ -283,18 +331,27 @@ final class LocalEngineeringRuns {
         }
         LocalCodingAgent.requireActive(active);
         byte[] patch = workspaces.diff(root, active);
-        if (patch.length == 0) {
+        byte[] delta = parent == null ? patch : workspaces.stagedDiff(root, start.tree(), active);
+        if (parent == null && delta.length == 0) {
             requireFinished(id, Status.FAILED, "本次运行没有形成可用的实际改动。" + limitation, null, null);
             return;
         }
         String sha = LocalWorkspaces.sha(patch);
         Files.write(directory.resolve("artifacts/changes.patch"), patch);
+        if (parent != null) Files.write(directory.resolve("artifacts/round.patch"), delta);
+        store.event(id, "ROUND_CHANGES", "已保存本轮文件改动", Map.of(
+                "sha256", LocalWorkspaces.sha(delta), "cumulativeSha256", sha,
+                "paths", workspaces.changedPaths(root, start.tree(), active)));
+        if (delta.length == 0) {
+            requireFinished(id, Status.FAILED, "本轮没有产生新改动，已保留续跑起点。" + limitation, null, sha);
+            return;
+        }
         if (!candidates.has(sha) && candidates.attempts < MAX_CANDIDATE_BUILDS) candidates.testPatch(patch, sha);
         if (!candidates.has(sha)) {
             requireFinished(id, Status.FAILED, "当前改动没有对应的已执行候选构建。" + limitation, null, sha);
             return;
         }
-        var regression = verifyRegression(actor, run, files, directory, base, candidates.last, active);
+        var regression = verifyRegression(actor, run, files, directory, base, candidates.last, start, active);
         json.writeValue(directory.resolve("artifacts/regression-comparison.json").toFile(), regression);
         store.event(id, "REGRESSION", "原回归与新增用例对照", Map.of("comparison", regression));
         saveResult(actor, run, base, candidates.last, patch, sha, agent.observedModel(), limitation, regression, active);
@@ -302,21 +359,22 @@ final class LocalEngineeringRuns {
 
     private LocalRegressionComparison verifyRegression(ActorContext actor, Run run, LocalRepositoryFiles candidateFiles,
             Path directory, LocalBuildEvidence.Observed baseline, LocalBuildEvidence.Observed candidate,
-            BooleanSupplier active) throws IOException {
-        var names = workspaces.newTestFiles(candidateFiles.root(), active);
+            RoundStart start, BooleanSupplier active) throws IOException {
+        var names = workspaces.newTestFiles(candidateFiles.root(), start.tree(), active);
         LocalBuildEvidence.Observed replay = null;
         String issue = "";
         if (names.stream().anyMatch(name -> name.startsWith("src/test/java/") && name.endsWith(".java"))) {
             try {
                 store.stage(run.id(), Status.TESTING, "在原实现上验证候选新增的测试。");
                 var probe = workspaces.withNewTests(candidateFiles.root(), run.input().sourceRevision(),
-                        directory.resolve("regression-source"), names, active);
+                        directory.resolve("regression-source"), start.inheritedPatch(), names, active);
                 var testPatch = workspaces.diff(probe.root(), active);
                 var build = maven.run(run.id(), "baseline-with-new-tests", LocalWorkspaces.sha(testPatch), probe,
                         directory, run.input().effectivePlan(), active);
-                Files.write(build.artifacts().resolve("tests-only.patch"), testPatch);
+                Files.write(build.artifacts().resolve("tests-only.patch"), workspaces.stagedDiff(probe.root(), start.tree(), active));
                 replay = evidence.inspect(actor, run.reportId(), build, Role.BASELINE, run.input().sourceRevision());
-                store.event(run.id(), "BUILD", "原实现运行新增用例", replay.observation());
+                store.event(run.id(), "BUILD", run.input().continuation() == null
+                        ? "原实现运行新增用例" : "续跑起点运行本轮新增用例", replay.observation());
                 if (replay.build().execution().end() != LocalProcess.End.EXITED || replay.parsed() == null) {
                     issue = "原实现上的新增用例未取得完整测试观察。" + replay.issue();
                 }
@@ -391,17 +449,19 @@ final class LocalEngineeringRuns {
         private final LocalRepositoryFiles files;
         private final Path directory;
         private final LocalBuildEvidence.Observed baseline;
+        private final String startTree;
         private final BooleanSupplier active;
         private int attempts;
         private LocalBuildEvidence.Observed last;
 
         private Candidates(ActorContext actor, Run run, LocalRepositoryFiles files, Path directory,
-                           LocalBuildEvidence.Observed baseline, BooleanSupplier active) {
+                           LocalBuildEvidence.Observed baseline, String startTree, BooleanSupplier active) {
             this.actor = actor;
             this.run = run;
             this.files = files;
             this.directory = directory;
             this.baseline = baseline;
+            this.startTree = startTree;
             this.active = active;
         }
 
@@ -409,7 +469,8 @@ final class LocalEngineeringRuns {
 
         private Map<String, Object> test() throws IOException {
             byte[] patch = workspaces.diff(files.root(), active);
-            if (patch.length == 0) throw new IllegalArgumentException("尚无实际文件变更，先完成试改。");
+            byte[] delta = run.input().continuation() == null ? patch : workspaces.stagedDiff(files.root(), startTree, active);
+            if (delta.length == 0) throw new IllegalArgumentException("本轮尚无实际文件变更，先完成试改。");
             String sha = LocalWorkspaces.sha(patch);
             if (!has(sha)) testPatch(patch, sha);
             var facts = last.observation();

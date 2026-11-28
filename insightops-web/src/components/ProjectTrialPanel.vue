@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { getTasks, saveTask, type TaskVersion } from '@/api/reportTasks'
 import { getReport, type ResearchReport } from '@/api/reports'
 import { sourceProjectError, type ProjectActivity } from '@/api/repositoryProjects'
@@ -9,6 +10,7 @@ import { taskDraft } from '@/utils/taskFields'
 import { useTaskSubmission } from '@/utils/taskSubmission'
 
 const props = defineProps<{ projectId: string; entry: ProjectActivity }>()
+const router = useRouter()
 const report = ref<ResearchReport>()
 const versions = ref<TaskVersion[]>([])
 const selectedId = ref('')
@@ -133,6 +135,7 @@ onUnmounted(() => { disposed = true })
         :task-version-id="selected.id" :frozen-task="selected.fields" :scope-paths="savedScopePaths"
         :initial-run-id="entry.kind === 'TRIAL' && entry.taskVersionId === selected.id ? entry.id : undefined"
         :report-location="parentReport"
+        @started="router.replace(projectLocation(projectId, 'trial', $event))"
       />
       <p v-else class="subtle">这项任务缺少冻结的工程基线，请在带基线的报告中建立任务。</p>
     </template>

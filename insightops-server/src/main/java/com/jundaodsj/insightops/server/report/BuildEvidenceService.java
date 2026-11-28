@@ -235,9 +235,9 @@ public class BuildEvidenceService {
         int maxXml = modules.isEmpty() ? MAX_XML : MAX_REACTOR_XML;
         if (xmlCount > maxXml)
             throw new IllegalArgumentException("每批最多支持 " + maxXml + " 份 TEST-*.xml。");
-        if (xmlCount == 0 && (modules.isEmpty() || !parts.containsKey("mavenLog")))
+        if (xmlCount == 0 && (gradle || !parts.containsKey("mavenLog")))
             throw new IllegalArgumentException(gradle ? "请选择同一次 Gradle 测试任务的 JUnit XML。"
-                    : "请选择 Surefire XML。缺少 XML 的多模块运行可提交 Reactor 日志。");
+                    : "请选择 Surefire XML 或包含构建失败位置的 Maven 日志。");
         List<Original> items = new ArrayList<>();
         HashSet<String> names = new HashSet<>();
         long total = 0;

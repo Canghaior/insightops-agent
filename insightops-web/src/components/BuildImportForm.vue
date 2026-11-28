@@ -63,8 +63,8 @@ async function submit() {
     error.value = '每批最多 ' + maxXml + ' 份 XML。'
     return
   }
-  if (!xmlFiles.value.length && (!reactor.value || !files.value.mavenLog)) {
-    error.value = gradle.value ? '请选择同一次 Gradle 测试任务的 JUnit XML。' : '请选择 XML。缺少 XML 的多模块运行可以上传 Reactor 日志。'
+  if (!xmlFiles.value.length && (gradle.value || !files.value.mavenLog)) {
+    error.value = gradle.value ? '请选择同一次 Gradle 测试任务的 JUnit XML。' : '请选择 XML 或提供编译失败的 Maven 日志。'
     return
   }
   if (xmlFiles.value.some(file => !file.name.startsWith('TEST-') || !file.name.toLowerCase().endsWith('.xml') || file.name.length <= 9)) {
@@ -121,9 +121,9 @@ async function submit() {
         <p class="hint wide">每批最多 32 个模块、160 份 XML 和 4000 个测试项。每份原件最多 2 MiB，合计最多 12 MiB。</p>
       </template>
       <label v-if="!reactor" :key="buildTool" class="wide">{{ gradle ? 'JUnit XML 原件' : 'Surefire XML 原件' }}
-        <input type="file" multiple required accept=".xml" @change="pick('xmlFiles', $event)" />
+        <input type="file" multiple :required="gradle" accept=".xml" @change="pick('xmlFiles', $event)" />
       </label>
-      <p v-if="!reactor" class="hint wide">从 {{ reportDirectory }} 选取 TEST-*.xml。按子项目、测试任务及执行次数分别导入。每批最多 40 份 XML、4000 个测试项，每份最多 2 MiB，合计最多 12 MiB。</p>
+      <p v-if="!reactor" class="hint wide">从 {{ reportDirectory }} 选取 TEST-*.xml。按子项目、测试任务及执行次数分别导入。每批最多 40 份 XML、4000 个测试项，每份最多 2 MiB，合计最多 12 MiB。<template v-if="!gradle">若编译失败且未生成用例 XML，可上传本次 Maven 日志。</template></p>
       <label class="wide">构建标签或提交号（可选）<input v-model="fields.label" maxlength="180" placeholder="例如 Spring Boot 3.4.2 · 4a021e4c" /></label>
       <label>命令记录（可选 JSON）<input :key="buildTool" type="file" accept=".json" @change="pick('commandRecord', $event)" /></label>
       <label>{{ buildToolNames[buildTool] }} 构建日志（可选）<input :key="buildTool" type="file" accept=".log,.txt" @change="pick(logField, $event)" /></label>

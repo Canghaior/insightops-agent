@@ -89,6 +89,8 @@ final class BuildEvidenceDocuments {
                 } catch (IllegalArgumentException ex) { throw bad(file.name(), ex.getMessage()); }
             }
         }
+        if (!reactor && !gradle && suitesByModule.isEmpty() && log.diagnostic() == null)
+            throw new IllegalArgumentException("没有用例 XML 时，请提供包含编译失败位置和最终失败标记的 Maven 日志。");
         List<String> excluded = command.excludedClasses();
         Set<String> observedClasses = new HashSet<>();
         for (TestCase test : cases) {

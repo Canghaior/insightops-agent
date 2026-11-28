@@ -71,6 +71,9 @@ class BuildEvidenceServiceTest {
             assertThat(result.logFileId()).isNotNull();
             assertThat(result.summary().counts().total()).isZero();
         });
+        assertThatIllegalArgumentException().isThrownBy(() -> service.inspectBatch(actor, report, declaration(""),
+                Map.of("mavenLog", List.of(data("mavenLog", "complete.log", "[INFO] BUILD SUCCESS\n")))))
+                .withMessageContaining("没有用例 XML");
     }
 
     @Test void gradleLogAndCommandAreReadWithoutMavenSelectors() {

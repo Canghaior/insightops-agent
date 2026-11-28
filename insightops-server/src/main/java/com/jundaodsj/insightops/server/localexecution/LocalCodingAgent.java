@@ -75,6 +75,7 @@ final class LocalCodingAgent {
         String prompt = taskPrompt(input, task) + "\n此前的只读计划\n" + limit(plan, 6000) +
                 "\n实际基线结果\n" + json.writeValueAsString(baseline.observation()) + """
                 \n阶段是执行。再读取涉及的当前文件，取得准确旧 SHA-256，通过 write_file 实际编辑或创建单个文件。
+                修改大文件时，仅提供能唯一定位的原文 oldText 和替换片段 content。继续编辑同一文件时使用上次返回的新哈希。
                 需要联动修改多个文件时可以一次调用 write_files，全部哈希核对后写入。搜索和目录可用 nextPage 翻页。
                 需要回归用例时写新的测试文件，已有测试文件必须保留。完成代码改动后调用 run_maven_tests，阅读实际结果，
                 如有需要修正本次改动并重新测试。修改后未实测的结论不得称通过。最后简要总结实际变化和剩余问题。

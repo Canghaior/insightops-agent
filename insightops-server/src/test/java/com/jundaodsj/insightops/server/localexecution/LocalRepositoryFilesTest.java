@@ -76,6 +76,31 @@ class LocalRepositoryFilesTest {
     }
 
     @Test
+    void replacesOnlyUniqueOriginalTextAndPreservesWindowsLineEndings() throws Exception {
+        var root = temporary.toRealPath();
+        String path = "src/main/Rule.java";
+        var file = Files.createDirectories(root.resolve("src/main")).resolve("Rule.java");
+        Files.writeString(file, "class Rule {\r\n    int a = 1;\r\n    int b = 1;\r\n}\r\n");
+        var files = new LocalRepositoryFiles(root, List.of("src/main/"));
+        var json = new ObjectMapper();
+        var tools = new LocalAgentTools(json, files, () -> Map.of());
+        var old = files.read(path, 1, 10);
+        var ambiguous = Map.of("path", path, "expectedSha256", old.sha256(), "oldText", "1;", "content", "2;");
+        assertThat(tools.call(new PlannedToolCall("ambiguous", "write_file", json.writeValueAsString(ambiguous)), true)
+                .ok()).isFalse();
+        assertThat(LocalWorkspaces.sha(Files.readAllBytes(file))).isEqualTo(old.sha256());
+
+        var args = Map.of("path", path, "expectedSha256", old.sha256(),
+                "oldText", "    int a = 1;\n    int b = 1;", "content", "    int a = 2;\n    int b = 1;");
+        var changed = tools.call(new PlannedToolCall("matching", "write_files",
+                json.writeValueAsString(Map.of("edits", List.of(args)))), true);
+        assertThat(changed.ok()).isTrue();
+        assertThat(Files.readString(file)).isEqualTo("class Rule {\r\n    int a = 2;\r\n    int b = 1;\r\n}\r\n");
+        assertThat(tools.call(new PlannedToolCall("stale", "write_file", json.writeValueAsString(args)), true)
+                .error()).contains("SHA-256");
+    }
+
+    @Test
     void toolsCannotRequestWritesInTheReadOnlyPhaseOrSupplyRawMavenCommands() throws Exception {
         Path workspace = Files.createDirectory(temporary.resolve("workspace")).toRealPath();
         var json = new ObjectMapper();

@@ -37,18 +37,19 @@ final class LocalAgentTools {
             "toLine":{"type":"integer"}},"required":["path"],"additionalProperties":false}
             """);
     private static final FunctionDefinition WRITE = function("write_file",
-            "实际写入单个授权文件。修改时先读并使用准确旧哈希。新建时 expectedSha256 传空字符串。content 为完整文件，保留文件尾换行。已有测试文件不可覆盖。", """
+            "实际写入单个授权文件。修改时先读并使用准确旧哈希。提供 oldText 时将该唯一原文替换为 content。省略 oldText 时 content 为完整文件。新建时 expectedSha256 传空字符串。已有测试文件不可覆盖。", """
             {"type":"object","properties":{"path":{"type":"string"},"expectedSha256":{"type":"string"},
-            "content":{"type":"string"}},"required":["path","expectedSha256","content"],"additionalProperties":false}
+            "content":{"type":"string"},"oldText":{"type":"string"}},
+            "required":["path","expectedSha256","content"],"additionalProperties":false}
             """);
     private static final FunctionDefinition TEST = function("run_maven_tests",
             "在隔离容器运行当前工作副本的真实 Maven test，返回退出码、Surefire 计数和日志。应在修改完成后调用。", """
             {"type":"object","properties":{},"additionalProperties":false}
             """);
     private static final FunctionDefinition WRITE_FILES = function("write_files",
-            "联动修改多个授权文件：先校验所有文件的旧哈希再写入。每项提供完整文件，新文件哈希为空。", """
+            "联动修改多个授权文件。每项可用 oldText 精确替换唯一原文，或省略 oldText 写入完整文件。全部校验后写入。", """
             {"type":"object","properties":{"edits":{"type":"array","items":{"type":"object","properties":{
-            "path":{"type":"string"},"expectedSha256":{"type":"string"},"content":{"type":"string"}},
+            "path":{"type":"string"},"expectedSha256":{"type":"string"},"content":{"type":"string"},"oldText":{"type":"string"}},
             "required":["path","expectedSha256","content"],"additionalProperties":false}}},
             "required":["edits"],"additionalProperties":false}
             """);
@@ -90,10 +91,7 @@ final class LocalAgentTools {
                     int first = integer(args, "fromLine", 1);
                     yield files.read(text(args, "path", null), first, integer(args, "toLine", first + 199));
                 }
-                case "write_file" -> {
-                    keys(args, "path", "expectedSha256", "content");
-                    yield files.write(text(args, "path", null), text(args, "expectedSha256", null), text(args, "content", null));
-                }
+                case "write_file" -> files.writeAll(List.of(edit(args))).getFirst();
                 case "run_maven_tests" -> {
                     keys(args);
                     yield tester.run();
@@ -105,9 +103,7 @@ final class LocalAgentTools {
                     var edits = new ArrayList<LocalRepositoryFiles.Edit>();
                     for (var item : list) {
                         if (!item.isObject()) throw new IllegalArgumentException("每项须为文件变更对象。");
-                        keys(item, "path", "expectedSha256", "content");
-                        edits.add(new LocalRepositoryFiles.Edit(text(item, "path", null), text(item, "expectedSha256", null),
-                                text(item, "content", null)));
+                        edits.add(edit(item));
                     }
                     yield files.writeAll(edits);
                 }
@@ -121,6 +117,12 @@ final class LocalAgentTools {
         } catch (IllegalArgumentException e) {
             return error(e.getMessage());
         }
+    }
+
+    private static LocalRepositoryFiles.Edit edit(JsonNode args) {
+        keys(args, "path", "expectedSha256", "content", "oldText");
+        return new LocalRepositoryFiles.Edit(text(args, "path", null), text(args, "expectedSha256", null),
+                text(args, "content", null), args.has("oldText") ? text(args, "oldText", null) : null);
     }
 
     private static void keys(JsonNode args, String... allowed) {

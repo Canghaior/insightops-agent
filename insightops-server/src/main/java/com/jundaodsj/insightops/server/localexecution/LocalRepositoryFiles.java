@@ -33,7 +33,11 @@ final class LocalRepositoryFiles {
     record Excerpt(String path, String sha256, int fromLine, int toLine, int totalLines, String text,
                    boolean truncated) {}
     record WriteReceipt(String path, boolean created, String sha256, int size) {}
-    record Edit(String path, String expectedSha256, String content) {}
+    record Edit(String path, String expectedSha256, String content, String oldText) {
+        Edit(String path, String expectedSha256, String content) {
+            this(path, expectedSha256, content, null);
+        }
+    }
     private record Change(Path file, byte[] before, byte[] after) {}
 
     private final Path root;
@@ -183,12 +187,29 @@ final class LocalRepositoryFiles {
                 throw new IllegalArgumentException("保留已有测试，回归用例须写入新测试文件。");
             }
         }
-        byte[] bytes = edit.content().getBytes(StandardCharsets.UTF_8);
-        if (bytes.length > MAX_EDIT_BYTES || edit.content().indexOf('\0') >= 0) {
+        String content = edit.oldText() == null ? edit.content() : replaceText(before, edit.oldText(), edit.content());
+        byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
+        if (bytes.length > MAX_EDIT_BYTES || content.indexOf('\0') >= 0) {
             throw new IllegalArgumentException("单次写入须为最多 64 KiB 的 UTF-8 文本。");
         }
         if (name.equals("pom.xml")) LocalWorkspaces.verifyPom(bytes);
         return new Change(file, before, bytes);
+    }
+
+    private static String replaceText(byte[] before, String oldText, String newText) throws CharacterCodingException {
+        if (before == null || oldText.isEmpty()) {
+            throw new IllegalArgumentException("局部替换需要已有文件和非空原文。");
+        }
+        String original = utf8(before);
+        if (original.contains("\r\n") && !original.replace("\r\n", "").contains("\n")) {
+            oldText = oldText.replace("\r\n", "\n").replace("\n", "\r\n");
+            newText = newText.replace("\r\n", "\n").replace("\n", "\r\n");
+        }
+        int offset = original.indexOf(oldText);
+        if (offset < 0 || offset != original.lastIndexOf(oldText)) {
+            throw new IllegalArgumentException("原文须在当前文件中准确出现一次，请读取附近内容并提供足够上下文。");
+        }
+        return original.substring(0, offset) + newText + original.substring(offset + oldText.length());
     }
 
     private static void replace(Path file, byte[] bytes) throws IOException {

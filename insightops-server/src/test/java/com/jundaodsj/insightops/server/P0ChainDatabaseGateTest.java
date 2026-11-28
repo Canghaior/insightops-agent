@@ -572,14 +572,16 @@ class P0ChainDatabaseGateTest {
         UUID source = UUID.randomUUID();
         Instant now = Instant.parse("2026-08-19T10:00:00Z");
         String url = "https://docs.spring.io/reference/test-version";
-        String content = "An official note for 4.1.0.Final";
+        String content = "An official note for 4.1.0.Final describes transaction demarcation for a session.";
         var definition = new KnowledgeStore.SourceDefinition(source, ACTOR.workspaceId(), project,
                 "version-test", "Official version test", "OFFICIAL_RELEASE_NOTES", url, url,
                 "docs.spring.io", "/reference", "OFFICIAL", 24);
         var page = new KnowledgeStore.DocumentPage(url, "Version notes", "en", "4.1.0.Final",
                 "b".repeat(64), content, null, null,
                 new KnowledgeDocumentChunker().chunk(content, 200, 20));
-        assertThat(knowledgeStore.importArchive(definition, List.of(page), now).newDocuments()).isEqualTo(1);
+        var imported = knowledgeStore.importArchive(definition, List.of(page), now);
+        assertThat(imported.newDocuments()).isEqualTo(1);
+        assertThat(imported.chunkCount()).isEqualTo(1);
         assertThat(knowledgeStore.requestSync(ACTOR.workspaceId(), source, now)).isFalse();
         assertThat(knowledgeStore.claimDueSources(now, Duration.ofMinutes(2), 100))
                 .noneMatch(task -> task.sourceId().equals(source));

@@ -164,7 +164,7 @@ async function save() {
         <p v-if="decisionIntent">在「工程基线」导入相关模块，随后点「系统决策评估」选择该版本并提出具体问题。</p>
         <div class="panel"><SystemBackgroundPanel :system="detail" /></div>
         <EngineeringBaselinePanel :key="detail.id" :system-id="detail.id" />
-        <section class="panel history">
+        <section id="system-run-history" class="panel history">
           <h3>评估历史</h3>
           <p v-if="historyError" role="alert">{{ historyError }} <button class="text-button" @click="history(page)">重试</button></p>
           <p v-else-if="!runs.length" class="subtle">该系统还没有评估记录。</p>

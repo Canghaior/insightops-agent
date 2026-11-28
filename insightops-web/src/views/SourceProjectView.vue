@@ -138,6 +138,10 @@ watch(() => props.id, () => {
               :to="{ name: 'upgrade-assessment', query: { systemId: detail.baseline.systemId,
                 baselineId: detail.baseline.baselineId, sourceProjectId: detail.project.id } }"
             >开始升级评估</RouterLink>
+            <RouterLink
+              v-if="detail.baseline" class="secondary-button"
+              :to="{ name: 'business-system', params: { id: detail.baseline.systemId }, hash: '#system-run-history' }"
+            >升级评估历史</RouterLink>
             <button
               v-if="!capturingBaseline" type="button" class="secondary-button"
               @click="capturingBaseline = true"

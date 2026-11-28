@@ -62,6 +62,7 @@ insightops:
     maven-repository: ${INSIGHTOPS_LOCAL_EXECUTION_MAVEN_REPOSITORY:}
     maven-image: ${INSIGHTOPS_LOCAL_EXECUTION_MAVEN_IMAGE:maven:3.9.11-eclipse-temurin-21}
     build-timeout: ${INSIGHTOPS_LOCAL_EXECUTION_BUILD_TIMEOUT:3m}
+    model-token-limit: ${INSIGHTOPS_LOCAL_EXECUTION_MODEL_TOKEN_LIMIT:95000}
   public-beta:
     workspace-budget:
       daily-token-limit: ${PUBLIC_BETA_DAILY_TOKEN_LIMIT:100000}

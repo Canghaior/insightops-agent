@@ -13,7 +13,8 @@ public record LocalExecutionProperties(
         Path mavenRepository,
         String mavenImage,
         Duration buildTimeout,
-        UUID legacyWorkspaceId) {
+        UUID legacyWorkspaceId,
+        Long modelTokenLimit) {
 
     public LocalExecutionProperties {
         mavenImage = mavenImage == null ? "maven:3.9.11-eclipse-temurin-21" : mavenImage;
@@ -23,6 +24,10 @@ public record LocalExecutionProperties(
         buildTimeout = buildTimeout == null ? Duration.ofMinutes(3) : buildTimeout;
         if (buildTimeout.compareTo(Duration.ofSeconds(5)) < 0 || buildTimeout.compareTo(Duration.ofMinutes(15)) > 0) {
             throw new IllegalArgumentException("本地构建超时须介于 5 秒和 15 分钟之间。");
+        }
+        modelTokenLimit = modelTokenLimit == null ? 95_000L : modelTokenLimit;
+        if (modelTokenLimit < 10_000L || modelTokenLimit > 400_000L) {
+            throw new IllegalArgumentException("本地工程的模型 Token 上限须介于 10000 和 400000 之间。");
         }
     }
 }

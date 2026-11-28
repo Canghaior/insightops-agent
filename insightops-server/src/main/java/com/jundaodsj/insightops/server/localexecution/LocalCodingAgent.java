@@ -26,7 +26,6 @@ final class LocalCodingAgent {
     static final int ANALYSIS_ROUNDS = 8;
     static final int EDIT_ROUNDS = 14;
     private static final int MAX_TOOL_CALLS = 32;
-    private static final long MAX_TOKENS = 95_000;
     private static final BigDecimal MAX_ESTIMATED_CNY = new BigDecimal("7.5");
     private static final String SYSTEM = """
             你是 InsightOps 本地工程执行助手。严格按受理的本地任务和用户指令处理一个单模块 Maven 仓库。
@@ -46,13 +45,14 @@ final class LocalCodingAgent {
     private final UUID run;
     private final ResearchModel model;
     private final BooleanSupplier active;
+    private final long modelTokenLimit;
     private int calls;
     private long tokens;
     private BigDecimal estimatedCost = BigDecimal.ZERO;
     private String observedModel;
 
     LocalCodingAgent(AgentPlanningModelGateway models, DeepSeekCostEstimator costs, LocalRunStore records,
-                     ObjectMapper json, UUID run, ResearchModel model, BooleanSupplier active) {
+                     ObjectMapper json, UUID run, ResearchModel model, BooleanSupplier active, long modelTokenLimit) {
         this.models = models;
         this.costs = costs;
         this.records = records;
@@ -60,6 +60,7 @@ final class LocalCodingAgent {
         this.run = run;
         this.model = model;
         this.active = active;
+        this.modelTokenLimit = modelTokenLimit;
     }
 
     String observedModel() { return observedModel == null ? model.id() : observedModel; }
@@ -93,7 +94,7 @@ final class LocalCodingAgent {
         boolean readFile = false;
         records.event(run, "MODEL_INPUT", edit ? "开始执行模型调用" : "开始只读模型分析",
                 Map.of("phase", phase, "requestedModel", model.id(), "systemPrompt", SYSTEM, "userPrompt", prompt,
-                        "tools", definitions));
+                        "tools", definitions, "modelTokenLimit", modelTokenLimit));
         for (int index = 1; index <= rounds; index++) {
             requireActive(active);
             ensureBudget();
@@ -162,7 +163,7 @@ final class LocalCodingAgent {
     }
 
     private void ensureBudget() {
-        if (calls >= MAX_TOOL_CALLS || tokens >= MAX_TOKENS || estimatedCost.compareTo(MAX_ESTIMATED_CNY) >= 0) {
+        if (calls >= MAX_TOOL_CALLS || tokens >= modelTokenLimit || estimatedCost.compareTo(MAX_ESTIMATED_CNY) >= 0) {
             throw new Halt("本地试改达到工具、Token 或估算费用上限，已保留实际执行记录。");
         }
     }

@@ -66,6 +66,7 @@ final class LocalEngineeringRuns {
     private final ObjectMapper json;
     private final TransactionTemplate tx;
     private final DataSource dataSource;
+    private final long modelTokenLimit;
     private final ExecutorService worker = Executors.newSingleThreadExecutor(
             Thread.ofPlatform().daemon().name("insightops-local-engineering").factory());
     private final Map<UUID, AtomicBoolean> cancellations = new ConcurrentHashMap<>();
@@ -88,6 +89,7 @@ final class LocalEngineeringRuns {
         this.json = json;
         this.tx = tx;
         this.dataSource = dataSource;
+        this.modelTokenLimit = config.modelTokenLimit();
     }
 
     @PostConstruct
@@ -264,7 +266,7 @@ final class LocalEngineeringRuns {
         }
 
         store.stage(id, Status.ANALYZING, "基线已实际执行，模型开始阅读项目。");
-        var agent = new LocalCodingAgent(gateway, estimator, store, json, id, model, active);
+        var agent = new LocalCodingAgent(gateway, estimator, store, json, id, model, active, modelTokenLimit);
         String plan = agent.analyze(run, task, new LocalAgentTools(json, files, () -> { throw new IllegalStateException(); }));
         store.event(id, "PLAN", "只读分析和试改计划", Map.of("text", plan));
 

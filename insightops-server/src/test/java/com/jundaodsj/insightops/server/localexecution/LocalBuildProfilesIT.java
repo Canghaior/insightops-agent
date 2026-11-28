@@ -19,7 +19,7 @@ class LocalBuildProfilesIT {
         Path cache = Path.of(System.getenv("IO11_MAVEN_IT_CACHE"));
         Path data = Files.createTempDirectory(Path.of(System.getenv("IO11_MAVEN_IT_OUTPUT")), "selected-classes-").toRealPath();
         UUID workspace = UUID.randomUUID(), run = UUID.randomUUID();
-        var config = new LocalExecutionProperties(catalog, data, cache, null, null, workspace);
+        var config = new LocalExecutionProperties(catalog, data, cache, null, null, workspace, null);
         var workspaces = new LocalWorkspaces(config);
         var entry = workspaces.check(workspace, "amount-rule", LocalProcess.ACTIVE);
         assertThat(entry.revision()).isEqualTo("0932821fbb11e430329346713e53854979004340");

@@ -153,7 +153,7 @@ class P0ChainDatabaseGateTest {
                 .locations("classpath:db/migration")
                 .load()
                 .migrate();
-        assertThat(migration.migrationsExecuted).isEqualTo(60);
+        assertThat(migration.migrationsExecuted).isEqualTo(61);
 
         jdbcClient = JdbcClient.create(dataSource);
         assertThat(jdbcClient.sql("select count(*) from tracked_project")
@@ -561,6 +561,38 @@ class P0ChainDatabaseGateTest {
                 .filter(project -> project.id().equals(projectId)).findFirst().orElseThrow().enabled()).isTrue();
         assertThat(projectWatchStore.list(architect).stream()
                 .filter(project -> project.id().equals(projectId)).findFirst().orElseThrow().enabled()).isFalse();
+    }
+
+    @Test
+    @Order(18)
+    void findsVersionedArchiveAndPersistsItsTraceWithoutSchedulingCollection() {
+        UUID project = jdbcClient.sql("""
+                select id from tracked_project where workspace_id=:workspace and enabled order by id limit 1
+                """).param("workspace", ACTOR.workspaceId()).query(UUID.class).single();
+        UUID source = UUID.randomUUID();
+        Instant now = Instant.parse("2026-08-19T10:00:00Z");
+        String url = "https://docs.spring.io/reference/test-version";
+        String content = "An official note for 4.1.0.Final";
+        var definition = new KnowledgeStore.SourceDefinition(source, ACTOR.workspaceId(), project,
+                "version-test", "Official version test", "OFFICIAL_RELEASE_NOTES", url, url,
+                "docs.spring.io", "/reference", "OFFICIAL", 24);
+        var page = new KnowledgeStore.DocumentPage(url, "Version notes", "en", "4.1.0.Final",
+                "b".repeat(64), content, null, null,
+                new KnowledgeDocumentChunker().chunk(content, 200, 20));
+        assertThat(knowledgeStore.importArchive(definition, List.of(page), now).newDocuments()).isEqualTo(1);
+        assertThat(knowledgeStore.requestSync(ACTOR.workspaceId(), source, now)).isFalse();
+        assertThat(knowledgeStore.claimDueSources(now, Duration.ofMinutes(2), 100))
+                .noneMatch(task -> task.sourceId().equals(source));
+        var matches = knowledgeEmbeddingStore.findOfficialVersion(ACTOR.workspaceId(), project, "4.1.0.Final", "4.1", 8);
+        assertThat(matches).singleElement().satisfies(hit -> {
+            assertThat(hit.versionLabel()).isEqualTo("4.1.0.Final");
+            assertThat(hit.canonicalUrl()).isEqualTo(url);
+        });
+        assertThat(knowledgeEmbeddingStore.findOfficialVersion(ACTOR.workspaceId(), project, "4.1.1.Final", "4.1", 8))
+                .isEmpty();
+        knowledgeEmbeddingStore.recordRetrieval(null, ACTOR.workspaceId(), "version", "VERSION_INDEX", 1, 0, matches, now);
+        assertThat(jdbcClient.sql("select result_count from retrieval_trace where retrieval_mode='VERSION_INDEX'")
+                .query(Integer.class).single()).isEqualTo(1);
     }
 
     @Test

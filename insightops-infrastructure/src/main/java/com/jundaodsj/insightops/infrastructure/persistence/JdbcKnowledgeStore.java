@@ -330,7 +330,14 @@ public class JdbcKnowledgeStore implements KnowledgeStore {
                 source.allowedHost(), source.allowedPathPrefix(), source.trustTier(), source.syncIntervalHours(), 0);
         SyncResult result = persistDocuments(task, pages, importedAt);
         jdbc.sql("""
-                update knowledge_source set last_sync_at=:now, updated_at=:now where id=:id
+                update knowledge_document set active=false, updated_at=:now
+                where source_id=:id and active and version_label is null
+                """).param("id", id).param("now", timestamp(importedAt)).update();
+        jdbc.sql("""
+                update knowledge_source
+                set status='SUCCEEDED', last_sync_at=:now, updated_at=:now, consecutive_failures=0,
+                    last_error=null, locked_until=null, lock_token=null
+                where id=:id
                 """).param("id", id).param("now", timestamp(importedAt)).update();
         return result;
     }

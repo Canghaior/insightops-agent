@@ -46,6 +46,19 @@ export interface LocalOverview {
 
 export interface LocalExecutionDetail { run: LocalRun; events: LocalRunEvent[] }
 
+export interface GitBranch { name: string; revision: string; checkedOut: boolean }
+export interface GitSelection { repository: string; branch: string; rollbackOf?: string | null }
+export interface GitPlan extends GitSelection { revision: string; resultTree: string; patchSha256: string }
+export interface GitPreview { plan: GitPlan; testedTree: boolean; paths: string[]; diff: string }
+export interface GitChange {
+  id: string
+  plan: GitPlan
+  commit: string
+  state: 'PENDING' | 'COMMITTED' | 'REJECTED'
+  message: string
+  recordedAt: string
+}
+
 export interface RegressionComparison {
   baselineExecuted: number
   baselinePassingOnCandidate: number
@@ -89,4 +102,22 @@ export async function fetchLocalPatch(report: string, task: string, id: string, 
 export async function fetchLocalEvidence(report: string, task: string, id: string) {
   return (await apiClient.get<Blob>(`${runPath(report, task, id)}/evidence.zip`,
     { responseType: 'blob', timeout: 90_000 })).data
+}
+
+export async function listGitBranches(report: string, task: string, id: string, repository: string) {
+  return (await apiClient.get<{ data: GitBranch[] }>(`${runPath(report, task, id)}/branches`, { params: { repository } })).data.data
+}
+
+export async function listGitChanges(report: string, task: string, id: string) {
+  return (await apiClient.get<{ data: GitChange[] }>(`${runPath(report, task, id)}/applications`)).data.data
+}
+
+export async function previewGitChange(report: string, task: string, id: string, selection: GitSelection) {
+  return (await apiClient.post<{ data: GitPreview }>(`${runPath(report, task, id)}/applications/preview`,
+    selection, { timeout: 90_000 })).data.data
+}
+
+export async function confirmGitChange(report: string, task: string, id: string, requestId: string, plan: GitPlan) {
+  return (await apiClient.post<{ data: GitChange }>(`${runPath(report, task, id)}/applications`,
+    { requestId, plan }, { timeout: 120_000 })).data.data
 }

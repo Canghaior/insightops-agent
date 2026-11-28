@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import type { RouteLocationRaw } from 'vue-router'
 import { displayTime, evidenceError } from '@/api/buildEvidence'
 import type { TaskFields } from '@/api/reportTasks'
+import LocalGitApplication from './LocalGitApplication.vue'
 import { cancelLocalExecution, continueLocalExecution, fetchLocalEvidence, fetchLocalExecution, fetchLocalPatch, localExecutionOverview,
   startLocalExecution, type LocalExecutionDetail, type LocalOverview, type LocalRun, type LocalRunEvent,
   type LocalRunStatus, type RegressionComparison } from '@/api/localExecution'
@@ -46,6 +47,12 @@ const canStart = computed(() => overview.value?.taskReady && workspace.value && 
   instruction.value.trim() && scopes.value.trim() && validTests.value && !activeRun.value)
 const canContinue = computed(() => overview.value?.taskReady && current.value?.run.canContinue && !activeRun.value)
 const builds = computed(() => current.value?.events.filter(event => event.type === 'BUILD') ?? [])
+const testedCandidate = computed(() => {
+  const run = current.value?.run
+  if (run?.status !== 'SUCCEEDED' || !run.verificationId || !run.patchSha256) return undefined
+  return [...builds.value].reverse().find(event => event.details.passed === true && event.details.sourcePatchSha256 === run.patchSha256
+    && typeof event.details.build === 'string' && event.details.build.startsWith('candidate-'))
+})
 const plan = computed(() => current.value?.events.find(event => event.type === 'PLAN'))
 const regression = computed(() => current.value?.events.find(event => event.type === 'REGRESSION')?.details.comparison as RegressionComparison | undefined)
 const writes = computed(() => current.value?.events.filter(event => event.type === 'TOOL_RESULT' && ['write_file', 'write_files'].includes(event.message)) ?? [])
@@ -299,6 +306,9 @@ function written(event: LocalRunEvent) {
         <a v-else-if="current.run.verificationId" :href="'#verification-' + current.run.verificationId">查看关联验证</a>
       </div>
       <pre v-if="patch" :aria-label="patch.title">{{ patch.content || '没有文件改动。' }}</pre>
+      <LocalGitApplication v-if="testedCandidate" :key="current.run.id" :report-id="reportId"
+        :task-version-id="taskVersionId" :run-id="current.run.id" :repositories="overview.workspaces"
+        :test-summary="buildSummary(testedCandidate)" />
     </article>
   </section>
 </template>

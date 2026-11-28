@@ -17,12 +17,14 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.UUID;
 
 @RestController
@@ -83,6 +85,35 @@ class LocalExecutionController {
     private static ResponseEntity<byte[]> patchResponse(byte[] bytes) {
         return ResponseEntity.ok().contentType(new MediaType("text", "plain", StandardCharsets.UTF_8))
                 .header(HttpHeaders.CACHE_CONTROL, "private, no-store").header("X-Content-Type-Options", "nosniff").body(bytes);
+    }
+
+    @GetMapping("/runs/{runId}/branches")
+    ApiResponse<List<LocalWorkspaces.Branch>> branches(@PathVariable UUID reportId, @PathVariable UUID taskVersionId,
+                                                        @PathVariable UUID runId, @RequestParam String repository,
+                                                        HttpServletRequest request) throws IOException {
+        return response(request, require(request).branches(CurrentAccount.actor(request), reportId, taskVersionId, runId, repository));
+    }
+
+    @GetMapping("/runs/{runId}/applications")
+    ApiResponse<List<LocalBranchChanges.Change>> applications(@PathVariable UUID reportId, @PathVariable UUID taskVersionId,
+                                                                @PathVariable UUID runId, HttpServletRequest request) {
+        return response(request, require(request).applications(CurrentAccount.actor(request), reportId, taskVersionId, runId));
+    }
+
+    @PostMapping("/runs/{runId}/applications/preview")
+    ApiResponse<LocalBranchChanges.Preview> previewApplication(@PathVariable UUID reportId, @PathVariable UUID taskVersionId,
+                                                               @PathVariable UUID runId, @RequestBody LocalBranchChanges.Selection selection,
+                                                               HttpServletRequest request) throws IOException {
+        return response(request, require(request).previewApplication(
+                CurrentAccount.actor(request), reportId, taskVersionId, runId, selection));
+    }
+
+    @PostMapping("/runs/{runId}/applications")
+    ApiResponse<LocalBranchChanges.Change> confirmApplication(@PathVariable UUID reportId, @PathVariable UUID taskVersionId,
+                                                              @PathVariable UUID runId, @RequestBody LocalBranchChanges.Command command,
+                                                              HttpServletRequest request) throws IOException {
+        return response(request, require(request).confirmApplication(
+                CurrentAccount.actor(request), reportId, taskVersionId, runId, command));
     }
 
     @GetMapping("/runs/{runId}/evidence.zip")

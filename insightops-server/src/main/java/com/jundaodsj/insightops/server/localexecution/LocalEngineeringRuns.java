@@ -60,6 +60,7 @@ final class LocalEngineeringRuns {
     private final LocalMavenBuild maven;
     private final LocalRunStore store;
     private final LocalRunArchive archive;
+    private final LocalBranchChanges branchChanges;
     private final LocalBuildEvidence evidence;
     private final EngineeringTaskService tasks;
     private final EngineeringBaselineService baselines;
@@ -82,6 +83,7 @@ final class LocalEngineeringRuns {
         this.workspaces = new LocalWorkspaces(config);
         this.maven = new LocalMavenBuild(config, workspaces, json);
         this.archive = new LocalRunArchive(workspaces.data(), json);
+        this.branchChanges = new LocalBranchChanges(workspaces, archive, store, json);
         this.store = store;
         this.evidence = evidence;
         this.tasks = tasks;
@@ -236,6 +238,25 @@ final class LocalEngineeringRuns {
                 .map(event -> (String) event.details().get("sha256")).findFirst()
                 .orElseThrow(() -> new IOException("本轮增量补丁当前不可用。"));
         return archive.roundPatch(runId, sha);
+    }
+
+    List<LocalWorkspaces.Branch> branches(ActorContext actor, UUID report, UUID task, UUID runId, String repository)
+            throws IOException {
+        return branchChanges.branches(lookup(actor, report, task, runId), repository);
+    }
+
+    List<LocalBranchChanges.Change> applications(ActorContext actor, UUID report, UUID task, UUID runId) {
+        return branchChanges.history(lookup(actor, report, task, runId));
+    }
+
+    LocalBranchChanges.Preview previewApplication(ActorContext actor, UUID report, UUID task, UUID runId,
+                                                   LocalBranchChanges.Selection selection) throws IOException {
+        return branchChanges.preview(lookup(actor, report, task, runId), selection);
+    }
+
+    LocalBranchChanges.Change confirmApplication(ActorContext actor, UUID report, UUID task, UUID runId,
+                                                   LocalBranchChanges.Command command) throws IOException {
+        return branchChanges.confirm(lookup(actor, report, task, runId), command);
     }
 
     private Run lookup(ActorContext actor, UUID report, UUID task, UUID run) {

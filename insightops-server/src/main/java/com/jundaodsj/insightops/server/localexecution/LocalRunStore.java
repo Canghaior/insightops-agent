@@ -121,7 +121,23 @@ final class LocalRunStore {
     }
 
     List<Event> events(UUID id) {
-        return jdbc.sql("SELECT * FROM local_engineering_event WHERE run_id = :id ORDER BY sequence")
+        return events(id, "");
+    }
+
+    List<Event> branchEvents(UUID id) {
+        return events(id, " AND event_type IN ('GIT_CHANGE_PLANNED','GIT_CHANGE_FINISHED')");
+    }
+
+    boolean passedCandidate(UUID id, String sha) {
+        return jdbc.sql("""
+                SELECT EXISTS (SELECT 1 FROM local_engineering_event
+                    WHERE run_id = :id AND event_type = 'BUILD' AND details->>'passed' = 'true'
+                    AND details->>'build' LIKE 'candidate-%' AND details->>'sourcePatchSha256' = :sha)
+                """).param("id", id).param("sha", sha).query(Boolean.class).single();
+    }
+
+    private List<Event> events(UUID id, String filter) {
+        return jdbc.sql("SELECT * FROM local_engineering_event WHERE run_id = :id" + filter + " ORDER BY sequence")
                 .param("id", id).query((r, row) -> new Event(r.getLong("sequence"), r.getString("event_type"),
                         r.getString("message"), readDetails(r.getString("details")), instant(r, "created_at"))).list();
     }

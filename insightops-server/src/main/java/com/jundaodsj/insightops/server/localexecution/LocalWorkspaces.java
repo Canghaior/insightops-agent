@@ -28,6 +28,7 @@ final class LocalWorkspaces {
     private static final String REVISION = "[0-9a-f]{40}";
 
     record Workspace(String id, String revision) {}
+    record Branch(String name, String revision, boolean checkedOut) {}
 
     private final Path catalog;
     private final UUID legacyWorkspaceId;
@@ -101,7 +102,7 @@ final class LocalWorkspaces {
         return root;
     }
 
-    private Path checkout(Path source, String revision, Path destination, BooleanSupplier active) throws IOException {
+    Path checkout(Path source, String revision, Path destination, BooleanSupplier active) throws IOException {
         var root = Files.createDirectory(destination);
         git(root, active, 16_000, "init", "--quiet");
         git(root, active, 32_000, "-c", "protocol.file.allow=always", "fetch", "--quiet", "--no-tags", "--depth=1",
@@ -116,11 +117,18 @@ final class LocalWorkspaces {
     }
 
     String replay(Path root, byte[] patch, BooleanSupplier active) throws IOException {
+        return applyPatch(root, patch, false, active);
+    }
+
+    String applyPatch(Path root, byte[] patch, boolean reverse, BooleanSupplier active) throws IOException {
         if (patch.length == 0) return "HEAD";
         var original = Files.createTempFile(root.getParent(), "previous-", ".patch");
         try {
             Files.write(original, patch);
-            git(root, active, 16_000, "apply", "--index", "--", original.toString());
+            var args = new ArrayList<>(List.of("apply", "--index"));
+            if (reverse) args.add("--reverse");
+            args.addAll(List.of("--", original.toString()));
+            git(root, active, 16_000, args.toArray(String[]::new));
             var tree = git(root, active, 500, "write-tree").text().strip();
             checkTree(root, tree, active);
             return tree;
@@ -177,6 +185,48 @@ final class LocalWorkspaces {
         return names.isEmpty() ? List.of() : List.of(names.split("\0"));
     }
 
+    List<Branch> branches(Path repository) throws IOException {
+        var format = "%(refname:strip=2)%00%(objectname)%00%(if)%(worktreepath)%(then)yes%(else)no%(end)";
+        var refs = git(repository, LocalProcess.ACTIVE, MAX_PATCH, "for-each-ref",
+                "--format=" + format, "refs/heads/").text();
+        return refs.lines().map(line -> line.split("\0")).filter(row -> row.length == 3 && row[1].matches(REVISION))
+                .map(row -> new Branch(row[0], row[1], row[2].equals("yes"))).toList();
+    }
+
+    String tree(Path repository, String commit) throws IOException {
+        return git(repository, LocalProcess.ACTIVE, 500, "rev-parse", "--verify", commit + "^{tree}").text().strip();
+    }
+
+    byte[] commitDiff(Path repository, String before, String after) throws IOException {
+        return git(repository, LocalProcess.ACTIVE, MAX_ROUND_PATCH, "diff", "--no-ext-diff", "--no-textconv",
+                "--no-color", "--binary", "--full-index", before, after, "--", ".").bytes();
+    }
+
+    boolean containsCommit(Path repository, String tip, String commit) throws IOException {
+        if (tip.equals(commit)) return true;
+        var result = runGit(repository, LocalProcess.ACTIVE, 2_000, "merge-base", "--is-ancestor", commit, tip);
+        if (result.ok()) return true;
+        if (result.end() == LocalProcess.End.EXITED &&
+                (Integer.valueOf(1).equals(result.exitCode())
+                        || (Integer.valueOf(128).equals(result.exitCode()) && result.text().contains(commit)))) return false;
+        throw new IOException("无法核对本机分支的提交历史。");
+    }
+
+    String commit(Path scratch, String tree, String parent, String message) throws IOException {
+        return git(scratch, LocalProcess.ACTIVE, 2_000, "-c", "user.name=InsightOps", "-c", "user.email=insightops@localhost",
+                "-c", "commit.gpgsign=false", "commit-tree", tree, "-p", parent, "-m", message).text().strip();
+    }
+
+    void advance(Path scratch, Path repository, Branch branch, String commit) throws IOException {
+        String ref = "refs/heads/" + branch.name();
+        // The advertised old ref must match the preview, and the receiver only accepts fast-forwards.
+        git(scratch, LocalProcess.ACTIVE, 16_000, "-c", "protocol.file.allow=always",
+                "-c", "receive.denyCurrentBranch=refuse", "-c", "receive.denyNonFastForwards=true",
+                "-c", "receive.denyDeletes=true", "-c", "receive.autogc=false", "push", "--atomic",
+                "--no-verify", "--no-follow-tags", "--recurse-submodules=no", "--signed=false", "--porcelain",
+                "--force-with-lease=" + ref + ":" + branch.revision(), "--", repository.toUri().toString(), commit + ":" + ref);
+    }
+
     private void checkTree(Path root, String revision, BooleanSupplier active) throws IOException {
         var tree = git(root, active, 2 * MAX_PATCH, "ls-tree", "-rlz", revision).text();
         long bytes = 0;
@@ -195,12 +245,7 @@ final class LocalWorkspaces {
     }
 
     private LocalProcess.Result git(Path root, BooleanSupplier active, int max, String... arguments) throws IOException {
-        var command = new ArrayList<>(List.of("git", "--literal-pathspecs", "-c", "core.autocrlf=false", "-c",
-                "core.longpaths=true", "-c", "core.hooksPath=" + data.resolve("empty-hooks"), "-c",
-                "init.templateDir=" + data.resolve("empty-hooks"), "-c", "protocol.allow=never", "-c",
-                "core.protectNTFS=true", "-c", "core.protectHFS=true"));
-        command.addAll(List.of(arguments));
-        var result = LocalProcess.run(command, root, GIT_TIMEOUT, max, gitEnvironment, active, null);
+        var result = runGit(root, active, max, arguments);
         if (!result.ok()) {
             if (result.truncated()) throw new IOException("Git 树或差异超出本地执行证据上限。");
             var message = result.text().strip();
@@ -208,6 +253,15 @@ final class LocalWorkspaces {
                     (message.isEmpty() ? "。" : "。" + message.substring(0, Math.min(message.length(), 500))));
         }
         return result;
+    }
+
+    private LocalProcess.Result runGit(Path root, BooleanSupplier active, int max, String... arguments) throws IOException {
+        var command = new ArrayList<>(List.of("git", "--literal-pathspecs", "-c", "core.autocrlf=false", "-c",
+                "core.longpaths=true", "-c", "core.hooksPath=" + data.resolve("empty-hooks"), "-c",
+                "init.templateDir=" + data.resolve("empty-hooks"), "-c", "protocol.allow=never", "-c",
+                "core.protectNTFS=true", "-c", "core.protectHFS=true"));
+        command.addAll(List.of(arguments));
+        return LocalProcess.run(command, root, GIT_TIMEOUT, max, gitEnvironment, active, null);
     }
 
     private Path catalogFor(UUID tenant) throws IOException {
@@ -219,7 +273,7 @@ final class LocalWorkspaces {
         return root;
     }
 
-    private Path registered(UUID tenant, String id) throws IOException {
+    Path registered(UUID tenant, String id) throws IOException {
         Path allowed = catalogFor(tenant);
         if (id == null || !id.matches(WORKSPACE_ID) || !gitDirectory(allowed.resolve(id))) {
             throw new IllegalArgumentException("请选择本机已登记的独立 Git 仓库。");

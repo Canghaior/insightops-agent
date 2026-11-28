@@ -99,6 +99,14 @@ public class UpgradeAssessmentService {
 
     public GitHubReleaseResult versions(ActorContext actor, UUID projectId) {
         var project = project(actor, projectId);
+        var imported = knowledge.archiveReleases(actor.workspaceId(), projectId);
+        if (!imported.isEmpty()) {
+            return new GitHubReleaseResult(imported.stream()
+                    .map(item -> new com.jundaodsj.insightops.tool.application.github.GitHubRelease(
+                            projectId.toString(), project.name(), item.version(), item.title(), null,
+                            item.url(), false, "官方归档"))
+                    .toList(), Instant.now(), false);
+        }
         return releases.listRepositoryReleases(new GitHubRepositoryReleaseQuery(projectId.toString(), project.name(),
                 project.owner(), project.name(), null, 30, true));
     }
@@ -162,7 +170,17 @@ public class UpgradeAssessmentService {
         Map<String, Object> inputs = inputs(actor, command, system);
         if (command.engineeringBaselineId() != null) baselines.freeze(inputs, actor, systemId, command.engineeringBaselineId());
         var project = project(actor, command.projectId());
-        List<Map<String, Object>> nodes = new ArrayList<>(baseNodes());
+        var archived = knowledge.archiveReleases(actor.workspaceId(), project.id());
+        var currentArchive = archived.stream().filter(item -> sameVersion(item.version(), command.currentVersion())).findFirst();
+        var targetArchive = archived.stream().filter(item -> sameVersion(item.version(), command.targetVersion())).findFirst();
+        List<Map<String, Object>> nodes = new ArrayList<>();
+        if (currentArchive.isPresent() && targetArchive.isPresent()) {
+            inputs.put("archiveEndpointsOnly", true);
+            nodes.add(versionArchiveNode("current_docs", project.id(), currentArchive.get().version()));
+            nodes.add(versionArchiveNode("target_migration", project.id(), targetArchive.get().version()));
+        } else {
+            nodes.addAll(baseNodes());
+        }
         if (!((List<?>) inputs.get("uploadIds")).isEmpty()) nodes.add(node("team_material", AgentToolNames.KNOWLEDGE_HYBRID_SEARCH,
                 Map.of("query", "${inputs.projectName} ${inputs.currentVersion} ${inputs.targetVersion} ${inputs.focus}",
                         "candidateLimit", 12, "projectId", "${inputs.projectId}", "uploadIds", "${inputs.uploadIds}")));
@@ -178,6 +196,7 @@ public class UpgradeAssessmentService {
                 每项关键建议单独成行，列明工程位置（若已取得）、真正支持该判断的来源编号及依据片段，以及能区分前后行为的验收用例。同版本但无关的资料不可作证。
                 来源列出资料版本、采集或获取时间。资料版本未标注或与目标不匹配必须明确指出。
                 当前版本不包含在变化范围内，目标版本包含。查询不完整、工具失败、缺失迁移资料必须写入尚未确认事项。
+                archiveEndpointsOnly 为真时，官方归档只确认两个端点及适用文档。分别引用两端的官方发布说明，并显式说明中间版本的覆盖情况。
                 不同维护分支的变更不等于已合入目标版本；不能用其他分支或更晚版本的依赖基线推断目标版本要求。
                 每条兼容性推断必须有与目标版本直接相关的证据；缺少这类证据时只列待核实项。
                 Release 正文仅链接 CHANGELOG 时，结合本次实际检索到的目标版本 CHANGELOG 陈述具体变化；仅有链接或未取到对应内容时仍列缺口。
@@ -297,6 +316,17 @@ public class UpgradeAssessmentService {
         } catch (RuntimeException exception) { throw new IllegalArgumentException("请填写所选框架的完整 GitHub Issue 链接，不含评论定位或其他参数。"); }
     }
 
+    private static boolean sameVersion(String archived, String requested) {
+        try { return ReleaseVersionRange.parse(archived).equals(ReleaseVersionRange.parse(requested)); }
+        catch (IllegalArgumentException invalid) { return false; }
+    }
+
+    private static Map<String, Object> versionArchiveNode(String id, UUID projectId, String version) {
+        return node(id, AgentToolNames.KNOWLEDGE_HYBRID_SEARCH, Map.of(
+                "query", "${inputs.projectName} " + version + " 发布说明与参考资料",
+                "candidateLimit", 8, "projectId", projectId.toString(), "exactVersion", version));
+    }
+
     private static List<Map<String, Object>> baseNodes() {
         return List.of(node("releases", AgentToolNames.GITHUB_RELEASE_LIST, Map.of(
                         "projectIds", List.of("${inputs.projectId}"), "currentVersion", "${inputs.currentVersion}",
@@ -321,6 +351,7 @@ public class UpgradeAssessmentService {
             inputs.put(field, Map.of("type", "string", "default", "", "maxLength", 200));
         inputs.put("context", Map.of("type", "json", "default", Map.of()));
         inputs.put("engineeringBaseline", Map.of("type", "json"));
+        inputs.put("archiveEndpointsOnly", Map.of("type", "boolean"));
         inputs.put("systemSnapshot", Map.of("type", "json"));
         inputs.put("selectedMaterials", Map.of("type", "json_array"));
         inputs.put("eventId", Map.of("type", "string", "default", "", "maxLength", 80));

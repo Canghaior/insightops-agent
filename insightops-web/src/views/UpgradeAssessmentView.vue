@@ -91,7 +91,7 @@ async function loadVersions(projectId: string) {
     const result = await upgradeVersions(projectId)
     if (request !== versionRequest) return
     versions.value = result.releases.map(item => item.tagName)
-    versionNote.value = `已获取 ${versions.value.length} 个近期版本（${new Date(result.fetchedAt).toLocaleString('zh-CN')}）。可手动填写更早版本，研究时会检查范围。`
+    versionNote.value = `已获取 ${versions.value.length} 个可用版本（${new Date(result.fetchedAt).toLocaleString('zh-CN')}）。可手动填写更早版本，研究时会检查范围。`
   } catch {
     if (request === versionRequest) versionNote.value = '暂时无法读取版本列表。可手动填写目标版本，研究时将再次获取 Release 并说明资料缺口。'
   } finally { if (request === versionRequest) versionLoading.value = false }
@@ -215,7 +215,12 @@ onMounted(async () => {
     if (systemId) {
       system.value = await getSystem(systemId)
       if (!runId) { form.value.profileId = 'java_backend'; changeProfile() }
-      notice.value = '本次研究将使用下方档案修订及其关联资料。'
+      if (!runId && typeof route.query.baselineId === 'string') {
+        selectedBaseline.value = route.query.baselineId
+        baselineReady.value = false
+      }
+      notice.value = selectedBaseline.value && !runId
+        ? '已带入源码项目的运行基线。' : '本次研究将使用下方档案修订及其关联资料。'
     }
     if (typeof eventId === 'string') {
       try {
@@ -246,6 +251,8 @@ onMounted(async () => {
 
 <template>
   <section class="upgrade-page">
+    <RouterLink v-if="typeof route.query.sourceProjectId === 'string'" class="back"
+      :to="{ name: 'source-project', params: { id: route.query.sourceProjectId } }">← 返回源码项目</RouterLink>
     <div class="section-heading"><div><span class="eyebrow">版本变化 → 业务影响 → 验证清单</span><h2>升级评估</h2></div><RouterLink class="secondary-button" to="/runs">最近研究</RouterLink></div>
     <p class="intro">选好框架与版本，结合你的项目背景研究。完成后可直接下载带来源的 Markdown 或 PDF。</p>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
@@ -318,7 +325,7 @@ onMounted(async () => {
       <section class="source-readiness" aria-labelledby="source-readiness-title">
         <div class="readiness-heading"><h3 id="source-readiness-title">研究前的资料准备</h3><button type="button" class="text-button" :disabled="refreshingSources" @click="refreshSources">{{ refreshingSources ? '刷新中…' : '刷新资料状态' }}</button></div>
         <ul class="readiness-checklist">
-          <li><strong>版本信息</strong><span>发起研究时重新读取官方 Release；{{ versionLoading ? '版本列表读取中' : versions.length ? `当前可选 ${versions.length} 个近期版本` : '当前未取得版本列表，可手动填写' }}。</span></li>
+          <li><strong>版本信息</strong><span>发起研究时重新读取官方 Release；{{ versionLoading ? '版本列表读取中' : versions.length ? `当前可选 ${versions.length} 个可用版本` : '当前未取得版本列表，可手动填写' }}。</span></li>
           <li><strong>官方文档</strong><span>{{ collectedSources.length }} / {{ projectSources.length }} 个来源已有文档{{ attentionSources.length ? `；${attentionSources.length} 个来源有同步提醒` : '' }}。</span></li>
           <li><strong>版本适用性</strong><span>尚未核实文档是否覆盖 {{ form.currentVersion || '当前版本' }} → {{ form.targetVersion || '目标版本' }}。文档数量和采集成功不能替代版本匹配；研究结果会列出资料缺口。</span></li>
           <li><strong>业务资料</strong><span>已选择 {{ selectedFileIds.size }} 份；{{ unfinishedUploads.length ? `${unfinishedUploads.length} 份当前框架资料尚未处理完成，暂不参与检索。` : '可在上方补充背景与资料。' }}没有执行你的业务构建或测试。</span></li>

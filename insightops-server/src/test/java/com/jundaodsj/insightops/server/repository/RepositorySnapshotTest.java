@@ -50,8 +50,19 @@ class RepositorySnapshotTest {
                 });
         assertThat(snapshot.readFile(orderCode, 2, 2)).isEqualTo(new RepositorySnapshot.FileRead(orderCode,
                 List.of(new RepositorySnapshot.SourceLine(2, "  void place() { inventory.reserveStock(); }", false)), 3));
-        assertThat(snapshot.readFiles(List.of(orderCode, inventoryCode), 2, 2))
+        assertThat(snapshot.readFiles(List.of(orderCode, inventoryCode), 2, 2).files())
                 .extracting(RepositorySnapshot.FileRead::path).containsExactly(orderCode, inventoryCode);
+    }
+
+    @Test
+    void retainsValidFilesAndSuggestsTheExactVersionedFilename() throws IOException {
+        String actual = "plugins/ztree/jquery.ztree.core-3.5.min.js";
+        String guessed = "plugins/ztree/jquery.ztree.core.js";
+        var snapshot = read(List.of(file("pom.xml", "<project/>"), file(actual, "var ztree = true;")));
+        var batch = snapshot.readFiles(List.of("pom.xml", guessed), 1, 14);
+        assertThat(batch.files()).extracting(RepositorySnapshot.FileRead::path).containsExactly("pom.xml");
+        assertThat(batch.missingFiles()).containsExactly(new RepositorySnapshot.MissingFile(guessed, List.of(actual)));
+        assertThat(snapshot.readFiles(List.of(actual), 1, 14).missingFiles()).isEmpty();
     }
 
     @Test
@@ -73,11 +84,11 @@ class RepositorySnapshotTest {
         var snapshot = read(List.of(file("A.java", "line\n".repeat(900)),
                 file("B.java", "line\n".repeat(900)), file("C.java", "line\n".repeat(900))));
         var paths = List.of("A.java", "B.java", "C.java");
-        assertThat(snapshot.readFiles(paths, 1, 180)).allSatisfy(page -> {
+        assertThat(snapshot.readFiles(paths, 1, 180).files()).allSatisfy(page -> {
             assertThat(page.lines()).hasSize(180);
             assertThat(page.nextLine()).isEqualTo(181);
         });
-        assertThat(snapshot.readFiles(paths, 1, Integer.MAX_VALUE)).allSatisfy(page -> {
+        assertThat(snapshot.readFiles(paths, 1, Integer.MAX_VALUE).files()).allSatisfy(page -> {
             assertThat(page.lines()).hasSize(200);
             assertThat(page.nextLine()).isEqualTo(201);
         });

@@ -127,6 +127,75 @@ public class AdminKnowledgeSourceService {
         audit(actor, "KNOWLEDGE_SOURCE_DELETED", existing);
     }
 
+    @Transactional
+    public KnowledgeStore.SyncResult importArchive(AccountWorkspaceStore.AccountRecord actor, ArchiveRequest request) {
+        requireAdmin(actor);
+        if (request.projectId() == null || request.documents() == null || request.documents().isEmpty()
+                || request.documents().size() > 16) {
+            throw badRequest("请选择组件并提供 1 到 16 份官方归档资料。");
+        }
+        projectStore.find(actor.workspaceId(), request.projectId())
+                .orElseThrow(() -> badRequest("当前工作区没有所选组件。"));
+        URI root = secureHttps(request.rootUrl());
+        if (root.getFragment() != null || !Set.of("OFFICIAL_DOCUMENTATION", "MIGRATION_GUIDE",
+                "OFFICIAL_RELEASE_NOTES").contains(java.util.Objects.toString(request.sourceType(), ""))) {
+            throw badRequest("请填写官方归档网址及资料类型。");
+        }
+        UUID id = UUID.randomUUID();
+        var source = definition(id, actor.workspaceId(), request.projectId(),
+                "archive-" + id.toString().substring(0, 12), request.name(), request.sourceType(),
+                root.toString(), root.toString(), normalizedPath(root), 720);
+        var pages = new java.util.ArrayList<KnowledgeStore.DocumentPage>();
+        var urls = new java.util.HashSet<String>();
+        for (var document : request.documents()) {
+            if (document == null) throw badRequest("归档资料不能为空。");
+            URI url = secureHttps(document.url());
+            String version = archiveText(document.version(), 80);
+            String title = archiveText(document.title(), 300);
+            String section = archiveText(document.section(), 300);
+            String content = archiveText(document.content(), 6000);
+            if (!source.rootUrl().equals(canonical(url)) || !urls.add(url.toString())
+                    || !version.matches("[vV]?\\d+\\.\\d+(?:\\.\\d+)?[.A-Za-z0-9_+\\-]*")) {
+                throw badRequest("请检查资料链接、页码锚点及版本标记。");
+            }
+            String hash = sha256(content);
+            var chunk = new KnowledgeStore.DocumentChunk(0, section, content, hash,
+                    content.length(), Math.max(1, content.length() / 3));
+            pages.add(new KnowledgeStore.DocumentPage(url.toString(), title, "zh", version,
+                    hash, content, null, null, List.of(chunk)));
+        }
+        try {
+            var result = store.importArchive(source, pages, clock.instant());
+            store.sourceStatus(actor.workspaceId()).stream().filter(item -> item.rootUrl().equals(source.rootUrl()))
+                    .findFirst().ifPresent(item -> audit(actor, "KNOWLEDGE_ARCHIVE_IMPORTED", item));
+            return result;
+        } catch (IllegalArgumentException exception) {
+            throw badRequest(exception.getMessage());
+        }
+    }
+
+    private static String archiveText(String value, int max) {
+        String clean = java.util.Objects.toString(value, "").strip();
+        if (clean.isBlank() || clean.length() > max || clean.indexOf('\0') >= 0) {
+            throw badRequest("官方归档资料缺少必填字段或超出长度。");
+        }
+        return clean;
+    }
+
+    private static String sha256(String value) {
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
+    public record ArchiveRequest(UUID projectId, String name, String sourceType, String rootUrl,
+                                 List<ArchiveDocument> documents) {}
+
+    public record ArchiveDocument(String url, String version, String title, String section, String content) {}
+
     private KnowledgeStore.SourceDefinition definition(UUID sourceId, UUID workspaceId, UUID projectId,
                                                        String sourceKey, String name, String sourceType,
                                                        String rootUrl, String discoveryUrl,

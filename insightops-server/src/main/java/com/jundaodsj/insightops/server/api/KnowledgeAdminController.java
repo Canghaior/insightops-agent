@@ -119,6 +119,12 @@ public class KnowledgeAdminController {
                 body.allowedPathPrefix(), body.syncIntervalHours()));
     }
 
+    @PostMapping("/archives")
+    public ApiResponse<KnowledgeStore.SyncResult> importArchive(
+            @RequestBody AdminKnowledgeSourceService.ArchiveRequest body, HttpServletRequest request) {
+        return response(request, sourceService.importArchive(requireSystemAdmin(request), body));
+    }
+
     @PutMapping("/sources/{sourceId}")
     public ApiResponse<KnowledgeStore.SourceStatus> updateSource(
             @PathVariable UUID sourceId, @Valid @RequestBody SourceRequest body,

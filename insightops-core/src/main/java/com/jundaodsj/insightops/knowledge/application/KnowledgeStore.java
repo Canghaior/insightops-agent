@@ -33,6 +33,17 @@ public interface KnowledgeStore {
 
     DeleteResult deleteEmptySource(UUID workspaceId, UUID sourceId);
 
+    default SyncResult importArchive(SourceDefinition source, List<DocumentPage> pages, Instant importedAt) {
+        throw new UnsupportedOperationException("Archive storage is unavailable");
+    }
+
+    default List<ArchiveRelease> archiveReleases(UUID workspaceId, UUID projectId) {
+        return List.of();
+    }
+
+    record ArchiveRelease(String version, String title, String url, Instant importedAt) {}
+
+
     record SourceTask(
             UUID jobId, UUID sourceId, UUID workspaceId, UUID projectId,
             String projectName, String sourceKey, String name, String sourceType,

@@ -7,6 +7,12 @@ import static org.assertj.core.api.Assertions.*;
 
 class ReleaseVersionRangeTest {
     private static final Instant NOW = Instant.parse("2026-10-26T00:00:00Z");
+    @Test
+    void acceptsStableVersionSuffixesFromLegacyArchives() {
+        assertThat(ReleaseVersionRange.parse("4.0.9.RELEASE")).isEqualTo(ReleaseVersionRange.parse("4.0.9"));
+        assertThat(ReleaseVersionRange.parse("4.1.0.Final")).isEqualTo(ReleaseVersionRange.parse("4.1.0"));
+    }
+
     @Test void ordersNumericallyAndExcludesCurrentButIncludesTarget() {
         var result = ReleaseVersionRange.select(new GitHubReleaseResult(
                 List.of(release("v1.10.0"), release("v1.2.0"), release("v1.1.0"), release("v1.2.0-RC1")), Instant.now(), false),

@@ -11,7 +11,9 @@ public final class ReleaseVersionRange {
             "(?i)^v?(\\d{1,8})\\.(\\d{1,8})(?:\\.(\\d{1,8}))?(?:[-.]?(SNAPSHOT|alpha|beta|M|RC)[.-]?(\\d{1,8})?)?(?:\\+[-.a-zA-Z0-9]+)?$");
     private ReleaseVersionRange() { }
     public static Version parse(String raw) {
-        var match = VERSION.matcher(raw == null ? "" : raw.strip());
+        String normalized = raw == null ? "" : raw.strip();
+        normalized = normalized.replaceFirst("(?i)[.-](release|final|ga)$", "");
+        var match = VERSION.matcher(normalized);
         if (!match.matches()) throw new IllegalArgumentException("版本格式暂不支持，请使用如 1.0.0、v1.1.0 或 1.1.0-RC1。");
         int stage = match.group(4) == null ? 5 : switch (match.group(4).toLowerCase(Locale.ROOT)) {
             case "snapshot" -> 0; case "alpha" -> 1; case "beta" -> 2; case "m" -> 3; default -> 4;

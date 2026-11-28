@@ -6,6 +6,8 @@ import com.jundaodsj.insightops.server.auth.CurrentAccount;
 import com.jundaodsj.insightops.server.repository.RepositoryAnalysisService.ImportStatus;
 import com.jundaodsj.insightops.server.repository.RepositoryAnalysisService.LaunchResult;
 import com.jundaodsj.insightops.server.repository.RepositoryProjectService;
+import com.jundaodsj.insightops.server.repository.RepositoryProjectBaselineService;
+import com.jundaodsj.insightops.repository.application.RepositoryProjectStore.BaselineLink;
 import com.jundaodsj.insightops.server.repository.RepositoryProjectService.ProjectDetail;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
@@ -25,9 +27,11 @@ import java.util.UUID;
 @RequestMapping("/api/v1/repository-projects")
 public class RepositoryProjectController {
     private final RepositoryProjectService service;
+    private final RepositoryProjectBaselineService baselines;
 
-    public RepositoryProjectController(RepositoryProjectService service) {
+    public RepositoryProjectController(RepositoryProjectService service, RepositoryProjectBaselineService baselines) {
         this.service = service;
+        this.baselines = baselines;
     }
 
     @GetMapping
@@ -68,6 +72,16 @@ public class RepositoryProjectController {
                                         HttpServletRequest request) {
         return response(request, service.publishUpdate(CurrentAccount.account(request).actor(),
                 id, importId, body.batchCount(), body.baseVersion()));
+    }
+
+    @PostMapping("/{id}/upgrade-baseline")
+    public ApiResponse<BaselineLink> captureBaseline(@PathVariable UUID id,
+            @RequestBody RepositoryProjectBaselineService.Capture body, HttpServletRequest request) {
+        try {
+            return response(request, baselines.capture(CurrentAccount.account(request).actor(), id, body));
+        } catch (IllegalArgumentException exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, exception.getMessage(), exception);
+        }
     }
 
     @PostMapping("/{id}/tasks")

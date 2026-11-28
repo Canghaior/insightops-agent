@@ -370,6 +370,33 @@ public class JdbcKnowledgeEmbeddingStore implements KnowledgeEmbeddingStore {
     }
 
     @Override
+    public List<SearchResult> findOfficialVersion(UUID workspaceId, UUID projectId, String version,
+                                                   String series, int limit) {
+        return jdbc.sql("""
+                select c.id as chunk_id,s.project_id,p.repository_name as project_name,
+                       s.name as source_name,d.title,d.canonical_url,d.version_label,r.collected_at,
+                       c.heading_path,c.content,d.language,s.trust_tier,1.0 as score
+                from knowledge_document d
+                join knowledge_source s on s.id=d.source_id
+                join tracked_project p on p.id=s.project_id
+                join knowledge_revision r on r.id=d.current_revision_id
+                join knowledge_chunk c on c.revision_id=r.id
+                where s.workspace_id=:workspace and s.project_id=:project and s.enabled and p.enabled and d.active
+                    and s.archive_only and lower(d.version_label) in (lower(:version), lower(:series))
+                order by (lower(d.version_label)=lower(:version)) desc,
+                    (s.source_type='OFFICIAL_RELEASE_NOTES') desc, c.chunk_index, d.id
+                limit :limit
+                """).param("workspace", workspaceId).param("project", projectId).param("version", version)
+                .param("series", series).param("limit", Math.max(1, Math.min(20, limit)))
+                .query((rs, row) -> new SearchResult(
+                        rs.getObject("chunk_id", UUID.class), rs.getObject("project_id", UUID.class),
+                        rs.getString("project_name"), rs.getString("source_name"), rs.getString("title"),
+                        rs.getString("canonical_url"), rs.getString("heading_path"), rs.getString("content"),
+                        rs.getString("language"), rs.getString("trust_tier"), rs.getDouble("score"),
+                        rs.getString("version_label"), instant(rs, "collected_at"))).list();
+    }
+
+    @Override
     public void recordRetrieval(UUID runId, UUID workspaceId, String query, String mode,
                                 int resultCount, long durationMs, List<SearchResult> results,
                                 Instant createdAt) {

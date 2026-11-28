@@ -41,6 +41,11 @@ public interface KnowledgeEmbeddingStore {
     List<SearchResult> searchKeywordScoped(UUID workspaceId, UUID viewerUserId, String query,
                                            int limit, SearchScope scope);
 
+    default List<SearchResult> findOfficialVersion(UUID workspaceId, UUID projectId, String version,
+                                                         String series, int limit) {
+        return List.of();
+    }
+
     record SearchScope(UUID projectId, List<UUID> uploadIds) {
         public SearchScope { uploadIds = uploadIds == null ? List.of() : List.copyOf(uploadIds); }
     }

@@ -110,6 +110,39 @@ public class JdbcRepositoryProjectStore implements RepositoryProjectStore {
                 .list();
     }
 
+    @Override
+    public Optional<BaselineLink> baseline(Project project) {
+        return jdbc.sql("""
+                select system_id,baseline_id,captured_at from repository_project_baseline
+                where project_id=:project and import_id=:import
+                """).param("project", project.id()).param("import", project.importId())
+                .query(JdbcRepositoryProjectStore::readBaseline).optional();
+    }
+
+    @Override
+    public Optional<BaselineLink> latestBaseline(UUID projectId) {
+        return jdbc.sql("""
+                select system_id,baseline_id,captured_at from repository_project_baseline
+                where project_id=:project order by captured_at desc, import_id limit 1
+                """).param("project", projectId).query(JdbcRepositoryProjectStore::readBaseline).optional();
+    }
+
+    @Override
+    public void linkBaseline(Project project, BaselineLink link) {
+        jdbc.sql("""
+                insert into repository_project_baseline(project_id,import_id,system_id,baseline_id,captured_at)
+                values(:project,:import,:system,:baseline,:captured)
+                on conflict(import_id) do update set baseline_id=excluded.baseline_id,captured_at=excluded.captured_at
+                """).param("project", project.id()).param("import", project.importId())
+                .param("system", link.systemId()).param("baseline", link.baselineId())
+                .param("captured", java.sql.Timestamp.from(link.capturedAt())).update();
+    }
+
+    private static BaselineLink readBaseline(ResultSet rs, int row) throws SQLException {
+        return new BaselineLink(rs.getObject("system_id", UUID.class), rs.getObject("baseline_id", UUID.class),
+                rs.getTimestamp("captured_at").toInstant());
+    }
+
     private JdbcClient.StatementSpec scoped(String sql, ActorContext actor) {
         return jdbc.sql(sql).param("workspace", actor.workspaceId()).param("owner", actor.userId());
     }

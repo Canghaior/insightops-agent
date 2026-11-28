@@ -360,13 +360,16 @@ public class AgentToolDispatcher {
             UUID projectId = arguments.containsKey("projectId") ? UUID.fromString(string(arguments, "projectId")) : null;
             List<UUID> uploads = arguments.containsKey("uploadIds")
                     ? strings(arguments, "uploadIds").stream().map(UUID::fromString).toList() : List.of();
-            var response = projectId != null || !uploads.isEmpty()
-                    ? knowledgeSearch.searchScoped(context.runId(), context.workspaceId(), context.userId(), query,
-                            candidateLimit, new KnowledgeEmbeddingStore.SearchScope(projectId, uploads))
-                    : knowledgeSearch.searchForUser(context.runId(), context.workspaceId(), context.userId(),
-                            context.systemAdmin(), query, candidateLimit);
-            boolean answerable = answerabilityPolicy.assess(
-                    context.workspaceId(), query, response.results()).answerable();
+            var exactVersion = arguments.get("exactVersion") instanceof String value ? value : "";
+            if (!exactVersion.isBlank() && (projectId == null || !uploads.isEmpty())) {
+                throw new DispatchException("VERSION_INDEX_SCOPE_REQUIRED");
+            }
+            var response = !exactVersion.isBlank()
+                    ? knowledgeSearch.searchOfficialVersion(context.runId(), context.workspaceId(), projectId,
+                            query, exactVersion, candidateLimit)
+                    : scopedKnowledgeSearch(context, query, candidateLimit, projectId, uploads);
+            boolean answerable = !exactVersion.isBlank() ? !response.results().isEmpty()
+                    : answerabilityPolicy.assess(context.workspaceId(), query, response.results()).answerable();
             List<KnowledgeEmbeddingStore.SearchResult> selected = answerable
                     ? select(response.results()) : List.of();
             KnowledgeEvidence evidence = knowledgeEvidence(response, selected, answerable);
@@ -384,6 +387,15 @@ public class AgentToolDispatcher {
         catch (RuntimeException exception) {
             throw new DispatchException("RETRIEVAL_ERROR", exception);
         }
+    }
+
+    private KnowledgeSearchService.SearchResponse scopedKnowledgeSearch(
+            ExecutionContext context, String query, int limit, UUID projectId, List<UUID> uploads) {
+        return projectId != null || !uploads.isEmpty()
+                ? knowledgeSearch.searchScoped(context.runId(), context.workspaceId(), context.userId(), query,
+                        limit, new KnowledgeEmbeddingStore.SearchScope(projectId, uploads))
+                : knowledgeSearch.searchForUser(context.runId(), context.workspaceId(), context.userId(),
+                        context.systemAdmin(), query, limit);
     }
 
     private ExecutionResult events(

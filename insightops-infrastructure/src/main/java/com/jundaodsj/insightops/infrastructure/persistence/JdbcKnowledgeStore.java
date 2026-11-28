@@ -50,6 +50,7 @@ public class JdbcKnowledgeStore implements KnowledgeStore {
                 join tracked_project project on project.id = source.project_id
                 left join knowledge_upload upload on upload.source_id = source.id
                 where source.enabled = true
+                  and not source.archive_only
                   and source.next_sync_at <= :now
                   and (source.locked_until is null or source.locked_until < :now)
                 order by source.next_sync_at, project.priority
@@ -153,93 +154,12 @@ public class JdbcKnowledgeStore implements KnowledgeStore {
     public SyncResult completeSuccessfulSync(SourceTask source, List<DocumentPage> pages,
                                              Instant completedAt, Instant nextSyncAt) {
         requireLeaseOwnership(source, completedAt);
-        int newDocuments = 0;
-        int changedDocuments = 0;
-        int unchangedDocuments = 0;
-        int chunkCount = 0;
-        for (DocumentPage page : pages) {
-            Optional<DocumentState> existing = findDocument(source.sourceId(), page.canonicalUrl());
-            UUID documentId;
-            if (existing.isEmpty()) {
-                documentId = UUID.randomUUID();
-                jdbc.sql("""
-                        insert into knowledge_document
-                            (id, source_id, canonical_url, title, language, version_label,
-                             etag, last_modified, active, first_seen_at, last_seen_at,
-                             created_at, updated_at)
-                        values
-                            (:id, :sourceId, :url, :title, :language, :versionLabel,
-                             :etag, :lastModified, true, :now, :now, :now, :now)
-                        """)
-                        .param("id", documentId)
-                        .param("sourceId", source.sourceId())
-                        .param("url", page.canonicalUrl())
-                        .param("title", page.title())
-                        .param("language", page.language())
-                        .param("versionLabel", page.versionLabel())
-                        .param("etag", page.etag())
-                        .param("lastModified", page.lastModified())
-                        .param("now", timestamp(completedAt))
-                        .update();
-                newDocuments++;
-            } else {
-                documentId = existing.orElseThrow().id();
-                jdbc.sql("""
-                        update knowledge_document
-                        set title=:title, language=:language, version_label=:versionLabel,
-                            etag=:etag, last_modified=:lastModified, active=true,
-                            last_seen_at=:now, updated_at=:now
-                        where id=:id
-                        """)
-                        .param("id", documentId)
-                        .param("title", page.title())
-                        .param("language", page.language())
-                        .param("versionLabel", page.versionLabel())
-                        .param("etag", page.etag())
-                        .param("lastModified", page.lastModified())
-                        .param("now", timestamp(completedAt))
-                        .update();
-                if (page.contentSha256().equals(existing.orElseThrow().contentSha256())) {
-                    UUID revisionId = existing.orElseThrow().currentRevisionId();
-                    if (!chunksAreCurrent(revisionId, page.chunks())) {
-                        chunkCount += replaceChunks(revisionId, source, page);
-                    }
-                    unchangedDocuments++;
-                    continue;
-                }
-                changedDocuments++;
-            }
-            Optional<UUID> priorRevision = findRevision(documentId, page.contentSha256());
-            UUID revisionId = priorRevision.orElseGet(UUID::randomUUID);
-            if (priorRevision.isEmpty()) {
-                jdbc.sql("""
-                    insert into knowledge_revision
-                        (id, document_id, content_sha256, content_text, character_count, collected_at)
-                    values (:id, :documentId, :hash, :content, :characters, :collectedAt)
-                    """)
-                    .param("id", revisionId)
-                    .param("documentId", documentId)
-                    .param("hash", page.contentSha256())
-                    .param("content", page.contentText())
-                    .param("characters", page.contentText().length())
-                    .param("collectedAt", timestamp(completedAt))
-                    .update();
-                chunkCount += insertChunks(revisionId, source, page);
-            } else if (!chunksAreCurrent(revisionId, page.chunks())) {
-                chunkCount += replaceChunks(revisionId, source, page);
-            }
-            jdbc.sql("update knowledge_document set current_revision_id=:revisionId where id=:id")
-                    .param("revisionId", revisionId)
-                    .param("id", documentId)
-                    .update();
-        }
+        SyncResult result = persistDocuments(source, pages, completedAt);
         if (isExternalUpdateSource(source)) {
             for (DocumentPage page : pages) {
                 upsertExternalUpdate(source, page, completedAt);
             }
         }
-        SyncResult result = new SyncResult(pages.size(), newDocuments, changedDocuments,
-                unchangedDocuments, chunkCount);
         int jobUpdated = jdbc.sql("""
                 update knowledge_collection_job
                 set status='SUCCEEDED', page_count=:pages, new_document_count=:newDocuments,
@@ -372,13 +292,146 @@ public class JdbcKnowledgeStore implements KnowledgeStore {
                 set next_sync_at=:now, locked_until=null, lock_token=null,
                     status='RETRY_WAIT',
                     updated_at=:now
-                where id=:sourceId and workspace_id=:workspaceId and enabled=true
+                where not archive_only and id=:sourceId and workspace_id=:workspaceId and enabled=true
                   and status <> 'RUNNING'
                 """)
                 .param("sourceId", sourceId)
                 .param("workspaceId", workspaceId)
                 .param("now", timestamp(now))
                 .update() > 0;
+    }
+
+    @Override
+    @Transactional
+    public SyncResult importArchive(SourceDefinition source, List<DocumentPage> pages, Instant importedAt) {
+        jdbc.sql("""
+                insert into knowledge_source
+                    (id, workspace_id, project_id, source_key, name, source_type, root_url,
+                     discovery_url, allowed_host, allowed_path_prefix, trust_tier, archive_only,
+                     enabled, status, last_sync_at, next_sync_at, created_at, updated_at)
+                values (:id,:workspace,:project,:key,:name,:type,:url,:url,:host,:path,:trust,
+                        true,true,'SUCCEEDED',:now,:now,:now,:now)
+                on conflict (workspace_id, root_url) do nothing
+                """).param("id", source.sourceId()).param("workspace", source.workspaceId())
+                .param("project", source.projectId()).param("key", source.sourceKey())
+                .param("name", source.name()).param("type", source.sourceType()).param("url", source.rootUrl())
+                .param("host", source.allowedHost()).param("path", source.allowedPathPrefix())
+                .param("trust", source.trustTier()).param("now", timestamp(importedAt)).update();
+        UUID id = jdbc.sql("""
+                select id from knowledge_source
+                where workspace_id=:workspace and root_url=:url and project_id=:project
+                    and source_type=:type and archive_only for update
+                """).param("workspace", source.workspaceId()).param("url", source.rootUrl())
+                .param("project", source.projectId()).param("type", source.sourceType())
+                .query(UUID.class).optional()
+                .orElseThrow(() -> new IllegalArgumentException("此原始网址已登记为另一项知识来源。"));
+        var task = new SourceTask(null, id, source.workspaceId(), source.projectId(), "",
+                source.sourceKey(), source.name(), source.sourceType(), source.rootUrl(), source.discoveryUrl(),
+                source.allowedHost(), source.allowedPathPrefix(), source.trustTier(), source.syncIntervalHours(), 0);
+        SyncResult result = persistDocuments(task, pages, importedAt);
+        jdbc.sql("""
+                update knowledge_source set last_sync_at=:now, updated_at=:now where id=:id
+                """).param("id", id).param("now", timestamp(importedAt)).update();
+        return result;
+    }
+
+    @Override
+    public List<ArchiveRelease> archiveReleases(UUID workspaceId, UUID projectId) {
+        return jdbc.sql("""
+                select distinct on (d.version_label) d.version_label,d.title,d.canonical_url,r.collected_at
+                from knowledge_source s join knowledge_document d on d.source_id=s.id
+                join knowledge_revision r on r.id=d.current_revision_id
+                where s.workspace_id=:workspace and s.project_id=:project and s.archive_only and s.enabled
+                    and s.source_type='OFFICIAL_RELEASE_NOTES' and d.active and d.version_label is not null
+                order by d.version_label, r.collected_at desc, d.id
+                """).param("workspace", workspaceId).param("project", projectId)
+                .query((rs, row) -> new ArchiveRelease(rs.getString("version_label"), rs.getString("title"),
+                        rs.getString("canonical_url"), rs.getTimestamp("collected_at").toInstant()))
+                .list();
+    }
+
+    private SyncResult persistDocuments(SourceTask source, List<DocumentPage> pages, Instant completedAt) {
+        int newDocuments = 0;
+        int changedDocuments = 0;
+        int unchangedDocuments = 0;
+        int chunkCount = 0;
+        for (DocumentPage page : pages) {
+            Optional<DocumentState> existing = findDocument(source.sourceId(), page.canonicalUrl());
+            UUID documentId;
+            if (existing.isEmpty()) {
+                documentId = UUID.randomUUID();
+                jdbc.sql("""
+                        insert into knowledge_document
+                            (id, source_id, canonical_url, title, language, version_label,
+                             etag, last_modified, active, first_seen_at, last_seen_at,
+                             created_at, updated_at)
+                        values
+                            (:id, :sourceId, :url, :title, :language, :versionLabel,
+                             :etag, :lastModified, true, :now, :now, :now, :now)
+                        """)
+                        .param("id", documentId)
+                        .param("sourceId", source.sourceId())
+                        .param("url", page.canonicalUrl())
+                        .param("title", page.title())
+                        .param("language", page.language())
+                        .param("versionLabel", page.versionLabel())
+                        .param("etag", page.etag())
+                        .param("lastModified", page.lastModified())
+                        .param("now", timestamp(completedAt))
+                        .update();
+                newDocuments++;
+            } else {
+                documentId = existing.orElseThrow().id();
+                jdbc.sql("""
+                        update knowledge_document
+                        set title=:title, language=:language, version_label=:versionLabel,
+                            etag=:etag, last_modified=:lastModified, active=true,
+                            last_seen_at=:now, updated_at=:now
+                        where id=:id
+                        """)
+                        .param("id", documentId)
+                        .param("title", page.title())
+                        .param("language", page.language())
+                        .param("versionLabel", page.versionLabel())
+                        .param("etag", page.etag())
+                        .param("lastModified", page.lastModified())
+                        .param("now", timestamp(completedAt))
+                        .update();
+                if (page.contentSha256().equals(existing.orElseThrow().contentSha256())) {
+                    UUID revisionId = existing.orElseThrow().currentRevisionId();
+                    if (!chunksAreCurrent(revisionId, page.chunks())) {
+                        chunkCount += replaceChunks(revisionId, source, page);
+                    }
+                    unchangedDocuments++;
+                    continue;
+                }
+                changedDocuments++;
+            }
+            Optional<UUID> priorRevision = findRevision(documentId, page.contentSha256());
+            UUID revisionId = priorRevision.orElseGet(UUID::randomUUID);
+            if (priorRevision.isEmpty()) {
+                jdbc.sql("""
+                    insert into knowledge_revision
+                        (id, document_id, content_sha256, content_text, character_count, collected_at)
+                    values (:id, :documentId, :hash, :content, :characters, :collectedAt)
+                    """)
+                    .param("id", revisionId)
+                    .param("documentId", documentId)
+                    .param("hash", page.contentSha256())
+                    .param("content", page.contentText())
+                    .param("characters", page.contentText().length())
+                    .param("collectedAt", timestamp(completedAt))
+                    .update();
+                chunkCount += insertChunks(revisionId, source, page);
+            } else if (!chunksAreCurrent(revisionId, page.chunks())) {
+                chunkCount += replaceChunks(revisionId, source, page);
+            }
+            jdbc.sql("update knowledge_document set current_revision_id=:revisionId where id=:id")
+                    .param("revisionId", revisionId)
+                    .param("id", documentId)
+                    .update();
+        }
+        return new SyncResult(pages.size(), newDocuments, changedDocuments, unchangedDocuments, chunkCount);
     }
 
     @Override
@@ -422,7 +475,7 @@ public class JdbcKnowledgeStore implements KnowledgeStore {
                     allowed_host=:allowedHost, allowed_path_prefix=:allowedPathPrefix,
                     trust_tier=:trustTier, sync_interval_hours=:syncIntervalHours,
                     updated_at=:now
-                where id=:sourceId and workspace_id=:workspaceId and status <> 'RUNNING'
+                where not archive_only and id=:sourceId and workspace_id=:workspaceId and status <> 'RUNNING'
                 """)
                 .param("projectId", source.projectId())
                 .param("name", source.name())

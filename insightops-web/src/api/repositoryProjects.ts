@@ -28,8 +28,24 @@ export interface SourceProjectTask {
   createdAt: string
 }
 
+export interface SourceProjectBaseline {
+  systemId: string
+  baselineId: string
+  capturedAt: string
+}
+
+export interface ProjectBaselineCapture {
+  requestId: string
+  sourceVersion: number
+  dependencyTree: string
+  mavenVersion: string
+  runtimeEvidence: string
+  focusDependencies?: string[]
+}
+
 export interface SourceProjectDetail {
   project: SourceProject
+  baseline?: SourceProjectBaseline | null
   tasks: SourceProjectTask[]
   hasMore: boolean
 }
@@ -60,6 +76,11 @@ export async function createSourceProject(importId: string, name: string) {
 
 export async function getSourceProject(id: string, page: number) {
   const response = await apiClient.get<{ data: SourceProjectDetail }>(base + '/' + id, { params: { page } })
+  return response.data.data
+}
+
+export async function captureProjectBaseline(id: string, input: ProjectBaselineCapture) {
+  const response = await apiClient.post<{ data: SourceProjectBaseline }>(base + '/' + id + '/upgrade-baseline', input)
   return response.data.data
 }
 

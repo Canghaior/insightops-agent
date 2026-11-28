@@ -91,6 +91,7 @@ public class AgentToolRegistryConfiguration {
                         AgentToolDefinition.Parameter.integer(
                                 "candidateLimit", "进入证据筛选的候选切片上限。", true, 1, 20),
                         AgentToolDefinition.Parameter.string("projectId", "可选：只检索此项目的官方资料。", false, 64),
+                        AgentToolDefinition.Parameter.string("exactVersion", "可选：按选定项目的官方归档版本检索。", false, 80),
                         AgentToolDefinition.Parameter.stringArray("uploadIds", "可选：仅检索明确选中的且当前用户有权限的文件；空数组仅查官方资料。", false, 10)),
                 List.of(
                         AgentToolDefinition.Parameter.string(

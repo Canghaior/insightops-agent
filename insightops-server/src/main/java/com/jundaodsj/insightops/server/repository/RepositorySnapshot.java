@@ -190,17 +190,48 @@ public final class RepositorySnapshot {
     }
 
     FileRead readFile(String path, int startLine, int endLine) {
-        return readFiles(List.of(path), startLine, endLine).getFirst();
+        var files = readFiles(List.of(path), startLine, endLine).files();
+        if (files.isEmpty()) throw new IllegalArgumentException("该文件不在本次项目快照。");
+        return files.getFirst();
     }
 
-    List<FileRead> readFiles(List<String> paths, int startLine, int endLine) {
-        if (paths.isEmpty() || paths.size() > MAX_READ_FILES) {
+    ReadBatch readFiles(List<String> requested, int startLine, int endLine) {
+        if (requested.isEmpty() || requested.size() > MAX_READ_FILES) {
             throw new IllegalArgumentException("每次请选择 1 至 " + MAX_READ_FILES + " 个文件。");
         }
         if (startLine < 1 || endLine < startLine) throw new IllegalArgumentException("结束行不能小于起始行。");
-        int last = (int) Math.min(endLine, (long) startLine + MAX_READ_LINES / paths.size() - 1);
-        return paths.stream().map(path -> readFile(path, startLine, last, MAX_READ_CHARACTERS / paths.size())).toList();
+        if (requested.stream().anyMatch(path -> !validSourcePath(path))) {
+            throw new IllegalArgumentException("请选择仓库内的相对文件路径。");
+        }
+        int last = (int) Math.min(endLine, (long) startLine + MAX_READ_LINES / requested.size() - 1);
+        var reads = new ArrayList<FileRead>();
+        var missing = new ArrayList<MissingFile>();
+        for (String path : requested) {
+            if (Collections.binarySearch(paths, path) >= 0) {
+                reads.add(readFile(path, startLine, last, MAX_READ_CHARACTERS / requested.size()));
+            } else {
+                int slash = path.lastIndexOf('/');
+                String parent = path.substring(0, slash + 1);
+                String basename = filenameFamily(path.substring(slash + 1));
+                List<String> alternatives = paths.stream().filter(item -> item.startsWith(parent)
+                                && !item.substring(parent.length()).contains("/")
+                                && filenameFamily(item.substring(parent.length())).equals(basename))
+                        .limit(5).toList();
+                missing.add(new MissingFile(path, alternatives));
+            }
+        }
+        return new ReadBatch(List.copyOf(reads), List.copyOf(missing));
     }
+
+    private static String filenameFamily(String name) {
+        return name.toLowerCase(java.util.Locale.ROOT)
+                .replaceFirst("\\.min(?=\\.[a-z0-9]+$)", "")
+                .replaceFirst("[-.]v?\\d+(?:[.-]\\d+)*(?=\\.[a-z0-9]+$)", "");
+    }
+
+    record ReadBatch(List<FileRead> files, List<MissingFile> missingFiles) {}
+
+    record MissingFile(String path, List<String> suggestedPaths) {}
 
     private FileRead readFile(String path, int startLine, int endLine, int maxCharacters) {
         if (Collections.binarySearch(paths, path) < 0) throw new IllegalArgumentException("该文件不在本次项目快照。");

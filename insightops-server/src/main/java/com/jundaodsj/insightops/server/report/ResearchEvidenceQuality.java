@@ -67,6 +67,16 @@ public class ResearchEvidenceQuality {
                 insufficient = true;
                 continue;
             }
+            if ("repository_read_files".equals(tool.toolName())) {
+                for (JsonNode missing : output.path("result").path("missingFiles")) {
+                    String path = missing.path("path").asText("");
+                    if (path.isBlank() || confirmedAlternate(missing, run.toolCalls().subList(index, run.toolCalls().size()))) {
+                        continue;
+                    }
+                    add(toolReasons, "REPOSITORY_FILE_NOT_READ", "源码路径未读取 " + path + "。请按实际路径核对相关结论。");
+                    insufficient = true;
+                }
+            }
             if (output.has("answerable") && !output.path("answerable").asBoolean()) {
                 add(toolReasons, "RETRIEVAL_EMPTY", "已检索所选范围，未取得可引用的对应片段。"); insufficient = true;
             }
@@ -86,7 +96,8 @@ public class ResearchEvidenceQuality {
                     add(toolReasons, "VERSION_ENDPOINT_MISSING", "未确认" + endpoint.stripTrailing() + " 的 Release。"); insufficient = true;
                 }
             }
-            if (output.has("vectorAvailable") && !output.path("vectorAvailable").asBoolean())
+            if (output.has("vectorAvailable") && !output.path("vectorAvailable").asBoolean()
+                    && !"VERSION_INDEX".equals(output.path("mode").asText()))
                 add(toolReasons, "KEYWORD_FALLBACK", "本次降级为关键词检索，需检查是否遗漏相关资料。");
             if (output.path("warnings").isArray()) output.path("warnings").forEach(warning -> {
                 if (warning.isTextual() && !warning.asText().isBlank()) add(toolReasons, "SOURCE_WARNING", warning.asText());
@@ -126,6 +137,10 @@ public class ResearchEvidenceQuality {
         }
         if (!hasCitation && !(decision && run.citationDetails().isEmpty())) {
             add(externalReasons, "ANSWER_CITATIONS_MISSING", "已取得来源，但回答正文没有引用编号。请核对关键判断与来源的对应关系。"); insufficient = true;
+        }
+        if (Boolean.TRUE.equals(inputs.get("archiveEndpointsOnly"))) {
+            add(externalReasons, "OFFICIAL_ARCHIVE_ENDPOINTS",
+                    "已使用当前和目标版本的官方归档，仍需核对区间内其他版本的迁移变更。");
         }
         if (!target.isBlank()) {
             var targetVersion = version(target);
@@ -189,6 +204,20 @@ public class ResearchEvidenceQuality {
         var external = new Section(externalLabel, externalSummary, List.copyOf(externalReasons.values()), externalMissing);
         return new ResearchEvidenceAssessment(status, label(status), BOUNDARY, reasons, false,
                 decision ? "decision-v2" : "upgrade-v2", new Coverage(engineering, external, validation));
+    }
+
+    private boolean confirmedAlternate(JsonNode missing, List<AgentRunQuery.RunToolCall> reads) {
+        JsonNode suggestions = missing.path("suggestedPaths");
+        if (!suggestions.isArray() || suggestions.size() != 1) return false;
+        String alternate = suggestions.get(0).asText();
+        for (var read : reads) {
+            if (!"repository_read_files".equals(read.toolName()) || !"SUCCEEDED".equals(read.status())) continue;
+            JsonNode result = json.valueToTree(read.resultPayload());
+            for (JsonNode file : result.path("result").path("files")) {
+                if (alternate.equals(file.path("path").asText()) && !file.path("lines").isEmpty()) return true;
+            }
+        }
+        return false;
     }
 
     private static boolean recoveredRepositoryRead(AgentRunQuery.RunToolCall attempt,

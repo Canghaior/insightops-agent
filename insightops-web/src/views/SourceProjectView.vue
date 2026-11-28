@@ -3,10 +3,11 @@ import { ref, watch } from 'vue'
 
 import {
   getSourceProject, launchSourceProjectTask, sourceProjectError,
-  type ProjectTaskRequest, type SourceProject, type SourceProjectDetail,
+  type ProjectTaskRequest, type SourceProject, type SourceProjectBaseline, type SourceProjectDetail,
 } from '@/api/repositoryProjects'
 import ResearchModelPicker from '@/components/ResearchModelPicker.vue'
 import SourceProjectUpdate from '@/components/SourceProjectUpdate.vue'
+import SourceProjectBaselineCapture from '@/components/SourceProjectBaselineCapture.vue'
 
 const props = defineProps<{ id: string }>()
 const detail = ref<SourceProjectDetail | null>(null)
@@ -16,6 +17,7 @@ const modelChoice = ref('')
 const loading = ref(false)
 const submitting = ref(false)
 const updating = ref(false)
+const capturingBaseline = ref(false)
 const error = ref('')
 const launchError = ref('')
 const notice = ref('')
@@ -71,10 +73,16 @@ async function launch() {
 }
 
 function sourceUpdated(project: SourceProject) {
-  if (detail.value) detail.value = { ...detail.value, project }
+  if (detail.value) detail.value = { ...detail.value, project, baseline: null }
+  capturingBaseline.value = false
   updating.value = false
   notice.value = '已保存源码 v' + project.version + '。'
   void load(page.value)
+}
+
+function baselineSaved(baseline: SourceProjectBaseline) {
+  if (detail.value) detail.value = { ...detail.value, baseline }
+  capturingBaseline.value = false
 }
 
 function taskTitle(value: string) {
@@ -89,6 +97,7 @@ watch(() => props.id, () => {
   notice.value = ''
   launchError.value = ''
   updating.value = false
+  capturingBaseline.value = false
   submitting.value = false
   void load(0)
 }, { immediate: true })
@@ -114,6 +123,32 @@ watch(() => props.id, () => {
         v-if="updating" :project-id="detail.project.id" :version="detail.project.version"
         @updated="sourceUpdated" @cancel="updating = false"
       />
+      <section class="panel project-baseline" aria-labelledby="source-project-baseline">
+        <div class="project-baseline-header">
+          <div>
+            <h3 id="source-project-baseline">升级评估</h3>
+            <p v-if="detail.baseline">
+              运行基线 · 源码 v{{ detail.project.version }} · {{ new Date(detail.baseline.capturedAt).toLocaleString('zh-CN') }}
+            </p>
+            <p v-else>添加运行基线后，可带上这版源码和运行资料发起升级评估。</p>
+          </div>
+          <div class="baseline-buttons">
+            <RouterLink
+              v-if="detail.baseline" class="primary-button"
+              :to="{ name: 'upgrade-assessment', query: { systemId: detail.baseline.systemId,
+                baselineId: detail.baseline.baselineId, sourceProjectId: detail.project.id } }"
+            >开始升级评估</RouterLink>
+            <button
+              v-if="!capturingBaseline" type="button" class="secondary-button"
+              @click="capturingBaseline = true"
+            >{{ detail.baseline ? '更新运行基线' : '添加运行基线' }}</button>
+          </div>
+        </div>
+        <SourceProjectBaselineCapture
+          v-if="capturingBaseline" :project-id="detail.project.id" :source-version="detail.project.version"
+          @saved="baselineSaved" @cancel="capturingBaseline = false"
+        />
+      </section>
       <div class="workspace-columns">
         <form class="panel task-form" @submit.prevent="launch">
           <h3>新建任务</h3>
@@ -157,6 +192,11 @@ watch(() => props.id, () => {
 
 <style scoped>
 .project-heading { margin-top: 12px; }
+.project-baseline { padding: 16px 20px; margin-bottom: 16px; }
+.project-baseline-header { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.project-baseline-header h3 { margin: 0; }
+.project-baseline-header p { margin: 6px 0 0; color: var(--muted); }
+.baseline-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
 .workspace-columns { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px; align-items: start; }
 .task-form, .task-history { display: grid; gap: 14px; padding: 20px; }
 .task-form h3, .task-history h3, .task-form p, .task-history p { margin: 0; }

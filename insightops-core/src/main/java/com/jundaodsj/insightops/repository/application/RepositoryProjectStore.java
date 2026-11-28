@@ -26,6 +26,14 @@ public interface RepositoryProjectStore {
 
     List<Task> history(ActorContext actor, UUID projectId, int offset, int limit);
 
+    Optional<BaselineLink> baseline(Project project);
+
+    Optional<BaselineLink> latestBaseline(UUID projectId);
+
+    void linkBaseline(Project project, BaselineLink link);
+
+    record BaselineLink(UUID systemId, UUID baselineId, Instant capturedAt) {}
+
     record Project(UUID id, String name, UUID importId, String rootName, int version, long fileCount,
                    Instant importedAt) {}
 

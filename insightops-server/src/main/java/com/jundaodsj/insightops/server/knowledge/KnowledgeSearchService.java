@@ -58,6 +58,18 @@ public class KnowledgeSearchService {
         return searchVisible(runId, workspaceId, viewerUserId, false, query, limit, scope);
     }
 
+    public SearchResponse searchOfficialVersion(UUID runId, UUID workspaceId, UUID projectId,
+                                                  String query, String version, int limit) {
+        Instant started = clock.instant();
+        var match = java.util.regex.Pattern.compile("^[vV]?(\\d+\\.\\d+)").matcher(version);
+        String series = match.find() ? match.group(1) : version;
+        var results = store.findOfficialVersion(workspaceId, projectId, version, series, limit);
+        long elapsed = Math.max(0, java.time.Duration.between(started, clock.instant()).toMillis());
+        store.recordRetrieval(runId, workspaceId, query, "VERSION_INDEX", results.size(), elapsed,
+                results, clock.instant());
+        return new SearchResponse(query, "postgresql", "version-index", "VERSION_INDEX", false, elapsed, results);
+    }
+
     private SearchResponse searchVisible(UUID runId, UUID workspaceId, UUID viewerUserId,
                                          boolean systemAdmin, String query, int limit,
                                          KnowledgeEmbeddingStore.SearchScope scope) {

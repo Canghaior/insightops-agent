@@ -49,7 +49,8 @@ public class RepositoryProjectService {
         Project project = requireProject(actor, projectId);
         List<Task> tasks = projects.history(actor, projectId, page * PAGE_SIZE, PAGE_SIZE + 1);
         boolean hasMore = tasks.size() > PAGE_SIZE;
-        return new ProjectDetail(project, hasMore ? List.copyOf(tasks.subList(0, PAGE_SIZE)) : tasks, hasMore);
+        return new ProjectDetail(project, hasMore ? List.copyOf(tasks.subList(0, PAGE_SIZE)) : tasks, hasMore,
+                projects.baseline(project).orElse(null));
     }
 
     @Transactional
@@ -137,5 +138,6 @@ public class RepositoryProjectService {
         return new ResponseStatusException(HttpStatus.CONFLICT, message);
     }
 
-    public record ProjectDetail(Project project, List<Task> tasks, boolean hasMore) {}
+    public record ProjectDetail(Project project, List<Task> tasks, boolean hasMore,
+                                RepositoryProjectStore.BaselineLink baseline) {}
 }

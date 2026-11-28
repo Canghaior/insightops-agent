@@ -13,6 +13,7 @@ const changes = ref<GitChange[]>([])
 const applying = ref(false)
 const loadingBranches = ref(false)
 const busy = ref(false)
+const pending = ref('')
 const error = ref('')
 const message = ref('')
 const preview = ref<{ result: GitPreview; requestId: string }>()
@@ -53,6 +54,7 @@ async function showPreview(selection: GitSelection) {
   resetPreview()
   message.value = ''
   error.value = ''
+  pending.value = selection.rollbackOf ? '正在预演撤销提交…' : '正在核对补丁与目标分支…'
   busy.value = true
   try {
     const result = await previewGitChange(props.reportId, props.taskVersionId, props.runId, selection)
@@ -66,6 +68,7 @@ async function confirm() {
   if (!selected || busy.value) return
   error.value = ''
   message.value = ''
+  pending.value = selected.result.plan.rollbackOf ? '正在提交回滚…' : '正在提交到所选分支…'
   busy.value = true
   try {
     const result = await confirmGitChange(props.reportId, props.taskVersionId, props.runId, selected.requestId, selected.result.plan)
@@ -150,6 +153,7 @@ function status(item: GitChange) {
           :disabled="busy" @click="resetPreview(); applying = false">取消回滚</button>
       </div>
     </section>
+    <p v-if="busy" role="status">{{ pending }}</p>
     <p v-if="message" role="status">{{ message }}</p>
     <p v-if="error" class="stream-error" role="alert">{{ error }}</p>
     <section v-if="changes.length" aria-label="Git 应用记录">

@@ -138,6 +138,11 @@ class LocalExecutionController {
         return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, "无法读取已登记仓库或本地执行原件。请刷新后重试。");
     }
 
+    @ExceptionHandler(ResponseStatusException.class)
+    ProblemDetail rejected(ResponseStatusException cause) {
+        return cause.getBody();
+    }
+
     private LocalEngineeringRuns require(HttpServletRequest request) {
         var service = services.getIfAvailable();
         if (service == null || !operator(request)) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "本地执行入口未启用。");

@@ -43,6 +43,23 @@ export interface ProjectBaselineCapture {
   focusDependencies?: string[]
 }
 
+export interface ProjectUpgradeValue {
+  version: string
+  path: string
+  line: number
+  evidence: string
+}
+
+export interface ProjectUpgradeProfile {
+  name: string
+  sourceVersion: number
+  systemId: string
+  baselineId: string
+  systemRevision: number
+  java: ProjectUpgradeValue | null
+  components: { id: string; label: string; current: ProjectUpgradeValue; targets: string[] }[]
+}
+
 export interface SourceProjectDetail {
   project: SourceProject
   baseline?: SourceProjectBaseline | null
@@ -84,6 +101,15 @@ export async function captureProjectBaseline(id: string, input: ProjectBaselineC
   return response.data.data
 }
 
+export async function projectUpgradeProfile(id: string): Promise<ProjectUpgradeProfile> {
+  return (await apiClient.get(base + '/' + encodeURIComponent(id) + '/upgrade-profile')).data.data
+}
+
+export async function launchProjectUpgrade(id: string, input: Pick<ProjectUpgradeProfile, 'sourceVersion' | 'baselineId' | 'systemRevision'>
+  & { requestId: string; componentId: string; targetVersion: string; modelChoice?: string }): Promise<{ runId: string }> {
+  return (await apiClient.post(base + '/' + encodeURIComponent(id) + '/upgrade-runs', input)).data.data
+}
+
 export async function launchSourceProjectTask(id: string, input: ProjectTaskRequest) {
   const response = await apiClient.post<{ data: { runId: string; duplicate: boolean } }>(
     base + '/' + id + '/tasks', input,
@@ -110,6 +136,6 @@ export async function publishSourceProjectUpdate(
 }
 
 export function sourceProjectError(reason: unknown, fallback: string) {
-  if (isAxiosError(reason)) return reason.response?.data?.message || fallback
+  if (isAxiosError(reason)) return reason.response?.data?.detail || reason.response?.data?.message || fallback
   return reason instanceof Error ? reason.message : fallback
 }

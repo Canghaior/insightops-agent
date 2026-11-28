@@ -27,6 +27,11 @@ public class BuildEvidenceController {
         return response(request, service.list(CurrentAccount.actor(request), reportId));
     }
 
+    @GetMapping("/overview")
+    public ApiResponse<BuildEvidenceService.ReportOverview> overview(@PathVariable UUID reportId, HttpServletRequest request) {
+        return response(request, service.overview(CurrentAccount.actor(request), reportId));
+    }
+
     @GetMapping("/{batchId}")
     public ApiResponse<Batch> detail(@PathVariable UUID reportId, @PathVariable UUID batchId, HttpServletRequest request) {
         return response(request, service.require(CurrentAccount.actor(request), reportId, batchId));

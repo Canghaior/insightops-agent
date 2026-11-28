@@ -78,6 +78,26 @@ public class BuildEvidenceService {
     }
 
     @Transactional(readOnly = true)
+    public ReportOverview overview(ActorContext actor, UUID reportId) {
+        UUID system = system(actor, reportId);
+        var items = store.list(actor, system).stream().filter(item -> item.reportId().equals(reportId)).limit(7).toList();
+        var builds = items.stream().limit(6).map(item -> find(actor, system, item.id())).map(batch -> {
+            var log = batch.files().stream().filter(file -> file.kind() == FileKind.MAVEN_LOG || file.kind() == FileKind.GRADLE_LOG)
+                    .findFirst().orElse(null);
+            var noteworthy = batch.cases().stream().filter(test -> test.status() != Status.PASSED)
+                    .limit(5).map(test -> new RegressionCase(test.name(), test.status())).toList();
+            return new ReportBuild(batch.summary(), batch.log().outcome(), batch.log().diagnostic(), batch.metadata().sourceNote(),
+                    log == null ? null : log.id(), noteworthy);
+        }).toList();
+        return new ReportOverview(builds, items.size() > builds.size());
+    }
+
+    public record ReportOverview(List<ReportBuild> builds, boolean hasMore) {}
+    public record ReportBuild(Summary summary, String outcome, String diagnostic, String note, UUID logFileId,
+                              List<RegressionCase> noteworthy) {}
+    public record RegressionCase(String name, Status status) {}
+
+    @Transactional(readOnly = true)
     public Batch require(ActorContext actor, UUID reportId, UUID batchId) {
         return find(actor, system(actor, reportId), batchId);
     }

@@ -6,6 +6,7 @@ import MarkdownContent from '@/components/MarkdownContent.vue'
 import ClaimReviewPanel from '@/components/ClaimReviewPanel.vue'
 import EvidenceQualityPanel from '@/components/EvidenceQualityPanel.vue'
 import ReportReviewPanel from '@/components/ReportReviewPanel.vue'
+import UpgradeReportOverview from '@/components/UpgradeReportOverview.vue'
 import { frozenBaseline } from '@/api/engineeringBaselines'
 import { isReviewEligible, type Verification } from '@/api/reportReview'
 import { listProjects, type ProjectWatch } from '@/api/projects'
@@ -22,6 +23,9 @@ const channels = ref<DeliveryChannel[]>([])
 const deliveries = ref<DeliveryRecord[]>([])
 const projects = ref<ProjectWatch[]>([])
 const selectedReport = ref<ResearchReport | null>(null)
+const hasUpgradeRange = computed(() => !!(selectedReport.value?.research?.inputs?.currentVersion
+  && selectedReport.value.research.inputs.targetVersion))
+const buildRevision = ref(0)
 const route = useRoute(), router = useRouter()
 const reviewCandidateId = computed(() => {
   const report = selectedReport.value
@@ -110,6 +114,7 @@ async function load() {
     deliveries.value = deliveryPage.items; projects.value = projectItems
     if (!form.projectIds.length) form.projectIds = projectItems.filter(item => item.enabled).map(item => item.id)
     await restoreSelection()
+    buildRevision.value += 1
     if (!enabledChannels.value.some(item => item.id === selectedChannelId.value)) {
       selectedChannelId.value = enabledChannels.value[0]?.id || ''
     }
@@ -210,9 +215,11 @@ onMounted(load)
         <form class="panel report-builder" @submit.prevent="addChannel"><div><span class="eyebrow">站外交付</span><h3>Webhook 渠道</h3><p>仅接受公网 HTTPS 地址；完整地址使用 AES-GCM 加密，页面只显示掩码。</p></div><label>渠道名称<input v-model="channelName" maxlength="100" placeholder="例如：架构组机器人" /></label><label>Webhook 地址<input v-model="endpointUrl" type="url" maxlength="2048" placeholder="https://hooks.example.com/..." /></label><button class="send-button" :disabled="saving">添加渠道</button><div class="delivery-channels"><article v-for="channel in channels" :key="channel.id"><div><strong>{{ channel.name }}</strong><small>{{ channel.endpointMasked }}</small></div><i :class="channel.enabled ? 'status-succeeded' : ''">{{ channel.enabled ? '已启用' : '已停用' }}</i><button type="button" class="text-button" @click="toggleChannel(channel)">{{ channel.enabled ? '停用' : '启用' }}</button><button type="button" class="danger-link" @click="removeChannel(channel)">删除</button></article><p v-if="!channels.length" class="subtle">尚未配置站外渠道。</p></div></form>
       </div>
     </details>
-    <div class="report-workspace">
+    <div class="report-workspace" :class="{ 'upgrade-selected': hasUpgradeRange }">
       <div class="report-list"><h3 class="subsection-title">历史报告</h3><button v-for="report in reports" :key="report.id" :class="{active:selectedReport?.id===report.id}" @click="selectReport(report)"><span><b>{{ report.title }}</b><i>{{ report.reportType === 'RESEARCH' ? '研究快照' : `${report.highRiskCount} 高风险` }}</i></span><small><template v-if="report.research?.inputs?.systemSnapshot?.revision">档案修订 {{ report.research.inputs.systemSnapshot.revision }} · </template>{{ report.itemCount }} 条 · {{ time(report.createdAt) }}</small><EvidenceQualityPanel v-if="report.research?.evidenceQuality" :quality="report.research.evidenceQuality" compact /><small v-else-if="report.reportType === 'RESEARCH'">历史快照未记录资料完整性检查</small></button><div v-if="!reports.length" class="conversation-empty"><strong>尚无已保存报告</strong><p>在已完成的系统评估中点「保存为研究报告」，即可在此重新打开。</p></div></div><article v-if="selectedReport" class="panel report-detail">
-        <header><div><span class="eyebrow">{{ selectedReport.reportType === 'RESEARCH' ? '研究快照' : '情报汇总' }}</span><h3>{{ selectedReport.title }}</h3><p>{{ time(selectedReport.periodStart) }} — {{ time(selectedReport.periodEnd) }}</p></div><i class="status-pill">{{ selectedReport.itemCount }} 条</i></header><div class="quality-actions"><button class="secondary-button" :disabled="saving" @click="download(selectedReport,'md')">下载 Markdown</button><button class="secondary-button" :disabled="saving" @click="download(selectedReport,'pdf')">下载 PDF</button><select v-model="selectedChannelId"><option value="">选择 Webhook</option><option v-for="channel in enabledChannels" :key="channel.id" :value="channel.id">{{ channel.name }}</option></select><button class="send-button" :disabled="saving || !selectedChannelId" @click="deliver(selectedReport)">加入投递队列</button></div>
+        <header><div><span class="eyebrow">{{ selectedReport.reportType === 'RESEARCH' ? '研究快照' : '情报汇总' }}</span><h3>{{ selectedReport.title }}</h3><p>{{ time(selectedReport.periodStart) }} — {{ time(selectedReport.periodEnd) }}</p></div><i class="status-pill">{{ selectedReport.itemCount }} 条</i></header>
+        <UpgradeReportOverview v-if="hasUpgradeRange" :report="selectedReport" :review-access="reviewAccess" :revision="buildRevision" />
+        <div class="quality-actions"><button class="secondary-button" :disabled="saving" @click="download(selectedReport,'md')">下载 Markdown</button><button class="secondary-button" :disabled="saving" @click="download(selectedReport,'pdf')">下载 PDF</button><select v-model="selectedChannelId"><option value="">选择 Webhook</option><option v-for="channel in enabledChannels" :key="channel.id" :value="channel.id">{{ channel.name }}</option></select><button class="send-button" :disabled="saving || !selectedChannelId" @click="deliver(selectedReport)">加入投递队列</button></div>
         <EvidenceQualityPanel v-if="selectedReport.research?.evidenceQuality" :quality="selectedReport.research.evidenceQuality">
           <template #validation v-if="reviewAccess === 'open'">
             <p v-if="verificationSummary">{{ verificationSummary }}</p>
@@ -225,7 +232,7 @@ onMounted(load)
         <p v-else-if="reviewAccess === 'error'" class="stream-error" role="alert">暂时无法核对本报告的验证入口。<button type="button" class="text-button" @click="checkReviewAccess">重试加载验证入口</button></p>
         <ReportReviewPanel
           v-else-if="reviewAccess === 'open'" :key="selectedReport.id" :report-id="selectedReport.id" :original-answer="selectedReport.research?.answer"
-          id="report-verification-records" @loaded="updateVerificationSummary"
+          id="report-verification-records" @loaded="updateVerificationSummary" @builds-changed="buildRevision++"
           :report-title="selectedReport.title" :markdown="selectedReport.markdown" :baseline="frozenBaseline(selectedReport.research?.inputs)" :sources="reportSources"
         />
         <p v-if="selectedReport.reportType === 'RESEARCH' && !selectedReport.research?.inputs?.engineeringBaseline">本次评估未关联工程基线。</p>
@@ -239,4 +246,7 @@ onMounted(load)
 <style scoped>
 .report-tools { margin-bottom: 1rem }
 .report-tools > summary { cursor: pointer; color: var(--accent); padding: .5rem 0 }
+@media (max-width: 960px) {
+  .upgrade-selected .report-detail { grid-row: 1; }
+}
 </style>

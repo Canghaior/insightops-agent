@@ -90,6 +90,15 @@ export interface BuildBatch {
   warnings: string[]
   modules?: BuildModule[]
 }
+export interface ReportBuild {
+  summary: BuildSummary
+  outcome: 'SUCCESS' | 'FAILURE' | null
+  diagnostic: string | null
+  note: string | null
+  logFileId: string | null
+  noteworthy: { name: string; status: CaseStatus }[]
+}
+export interface ReportBuildOverview { builds: ReportBuild[]; hasMore: boolean }
 export interface BuildModuleFiles extends BuildModuleDeclaration { xmlFiles: File[] }
 export interface ImportFiles {
   xmlFiles: File[]
@@ -104,6 +113,9 @@ export const reviewPath = (reportId: string) => `/reports/${encodeURIComponent(r
 const buildsPath = (reportId: string) => reviewPath(reportId) + '/builds'
 export async function listBuilds(reportId: string): Promise<BuildSummary[]> {
   return (await apiClient.get(buildsPath(reportId))).data.data
+}
+export async function reportBuildOverview(reportId: string): Promise<ReportBuildOverview> {
+  return (await apiClient.get(buildsPath(reportId) + '/overview')).data.data
 }
 export async function getBuild(reportId: string, batchId: string): Promise<BuildBatch> {
   return (await apiClient.get(`${buildsPath(reportId)}/${encodeURIComponent(batchId)}`)).data.data

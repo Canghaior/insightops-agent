@@ -10,7 +10,7 @@ import BuildBatchDetails from './BuildBatchDetails.vue'
 import BuildComparisonResults from './BuildComparisonResults.vue'
 
 const props = defineProps<{ reportId: string }>()
-const emit = defineEmits<{ listed: [batches: BuildSummary[]] }>()
+const emit = defineEmits<{ listed: [batches: BuildSummary[]]; changed: [] }>()
 const root = ref<globalThis.HTMLElement>()
 const summaries = shallowRef<BuildSummary[]>([])
 const selected = reactive<Record<BuildRole, string>>({ BASELINE: '', CANDIDATE: '' })
@@ -71,6 +71,7 @@ function saved(batch: BuildBatch) {
   previewRole.value = batch.summary.role
   preview.value = batch
   notice.value = buildRoles[batch.summary.role] + '已保存并解析。可查看原件，或继续对照。'
+  emit('changed')
   void refresh()
 }
 async function showDetails(role: BuildRole) {

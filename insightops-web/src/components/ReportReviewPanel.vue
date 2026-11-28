@@ -14,7 +14,7 @@ import { getReview, saveDecision, saveVerification, executions, impacts, origins
 
 const props = defineProps<{ reportId: string; originalAnswer?: string; reportTitle?: string; markdown?: string;
   baseline?: EngineeringBaseline | null; sources?: string[] }>()
-const emit = defineEmits<{ loaded: [reportId: string, verifications: Verification[]] }>()
+const emit = defineEmits<{ loaded: [reportId: string, verifications: Verification[]]; buildsChanged: [] }>()
 const history = ref<ReviewHistory>()
 const uploads = ref<SystemAttachment[]>([])
 const uploadsReady = ref(false)
@@ -190,7 +190,7 @@ function basisName(id: string) {
         :markdown="markdown || ''" :baseline="baseline" :history="history" :builds="builds" :uploads="uploads" :uploads-ready="uploadsReady" :upload-error="uploadError"
         @listed="taskResults = $event" @refresh-review="load" @refresh-uploads="loadUploads" @inspect="(a,b) => buildPanel?.inspect(a,b)"
       />
-      <BuildEvidencePanel id="task-build-evidence" ref="buildPanel" :report-id="reportId" @listed="rememberBuilds">
+      <BuildEvidencePanel id="task-build-evidence" ref="buildPanel" :report-id="reportId" @listed="rememberBuilds" @changed="emit('buildsChanged')">
         <template #draft="{ comparison }">
           <div class="build-draft">
             <p v-if="form === 'decision'">保存或取消当前人工决定后，可以使用这份构建对照。</p>

@@ -55,6 +55,24 @@ class BuildEvidenceServiceTest {
         return parts;
     }
 
+    @Test void reportOverviewShowsTheLinkedCompilationErrorAndExcludesSiblingReportBatches() {
+        var logfile = data("mavenLog", "warehouse.log", """
+                [ERROR] D:\\sandbox\\src\\DataBaseCronTriggerBean.java:[8,44] error: cannot find symbol
+                [INFO] BUILD FAILURE
+                """);
+        var batch = service.importBatch(actor, report, declaration(""), Map.of("mavenLog", List.of(logfile)));
+        var sibling = new Summary(UUID.randomUUID(), system, UUID.randomUUID(), Role.CANDIDATE, "Different report",
+                batch.summary().importedAt(), new Counts(1, 0, 0, 0));
+        when(store.list(actor, system)).thenReturn(List.of(sibling, batch.summary()));
+        when(store.find(actor, system, batch.summary().id())).thenReturn(Optional.of(batch));
+        assertThat(service.overview(actor, report).builds()).singleElement().satisfies(result -> {
+            assertThat(result.outcome()).isEqualTo("FAILURE");
+            assertThat(result.diagnostic()).isEqualTo("DataBaseCronTriggerBean.java:8 error: cannot find symbol");
+            assertThat(result.logFileId()).isNotNull();
+            assertThat(result.summary().counts().total()).isZero();
+        });
+    }
+
     @Test void gradleLogAndCommandAreReadWithoutMavenSelectors() {
         var originals = sources();
         originals.put("gradleLog", List.of(data("gradleLog", "gradle.log", "BUILD FAILED in 1m 2s\n")));

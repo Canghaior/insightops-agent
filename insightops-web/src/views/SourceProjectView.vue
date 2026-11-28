@@ -135,8 +135,7 @@ watch(() => props.id, () => {
           <div class="baseline-buttons">
             <RouterLink
               v-if="detail.baseline" class="primary-button"
-              :to="{ name: 'upgrade-assessment', query: { systemId: detail.baseline.systemId,
-                baselineId: detail.baseline.baselineId, sourceProjectId: detail.project.id } }"
+              :to="{ name: 'source-project-upgrade', params: { id: detail.project.id } }"
             >开始升级评估</RouterLink>
             <RouterLink
               v-if="detail.baseline" class="secondary-button"

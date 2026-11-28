@@ -41,7 +41,9 @@ public final class BuildEvidence {
                            Integer exitCode, String sourceNote) {}
     public record BuildRecord(List<String> command, Integer exitCode, String startedAt, String endedAt,
                               String selector, List<String> excludedClasses) {}
-    public record LogFacts(String outcome, Counts counts) {}
+    public record LogFacts(String outcome, Counts counts, String diagnostic) {
+        public LogFacts(String outcome, Counts counts) { this(outcome, counts, null); }
+    }
     public record ExcludedMethod(String className, String methodName, String source) {}
     public record ModuleDeclaration(String path, String projectName, Boolean selected) {}
     public record Module(String path, String projectName, Boolean selected, ModuleState state, Counts counts,

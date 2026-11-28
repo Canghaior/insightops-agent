@@ -37,6 +37,8 @@ final class BuildEvidenceDocuments {
             "^\\[INFO]\\s+(.+?)\\s+\\.{3,}\\s+(SUCCESS|FAILURE|SKIPPED)(?:\\s+\\[.*])?\\s*$");
     private static final Pattern REACTOR_PROJECT = Pattern.compile("^\\[INFO]\\s+Building (.+?)\\s+\\S+\\s+\\[\\d+/\\d+]$");
     private static final Pattern SUREFIRE_GOAL = Pattern.compile("^\\[INFO]\\s+--- (?:maven-)?surefire(?:-plugin)?:[^: ]+:test .* ---$");
+    private static final Pattern COMPILER_ERROR = Pattern.compile(
+            "^\\[ERROR]\\s+(?:.*[\\\\/])?([\\w.$-]+\\.java):\\[(\\d+),\\d+]\\s*(.{0,280})$");
     private static final int MAX_MANIFEST_METHODS = 1000;
 
     private final ObjectMapper json;
@@ -286,10 +288,15 @@ final class BuildEvidenceDocuments {
     private static LogFacts log(String source, List<String> warnings, boolean reactor) {
         Counts summary = null;
         String outcome = null;
+        String diagnostic = null;
         int totals = 0, finishes = 0;
         for (Iterator<String> it = source.lines().iterator(); it.hasNext();) {
             String line = cleanLogLine(it.next());
             if (!line.startsWith("[")) continue;
+            if (diagnostic == null) {
+                var failure = COMPILER_ERROR.matcher(line);
+                if (failure.matches()) diagnostic = failure.group(1) + ":" + failure.group(2) + " " + failure.group(3).strip();
+            }
             if (!reactor && (line.startsWith("[INFO] Reactor Build Order") || line.startsWith("[INFO] Reactor Summary")))
                 throw new IllegalArgumentException("检测到 Maven Reactor 日志，请按模块、按次导入构建材料。");
             var count = LOG_COUNTS.matcher(line);
@@ -310,7 +317,7 @@ final class BuildEvidenceDocuments {
         if (finishes > 1 || (!reactor && totals > 1))
             throw new IllegalArgumentException("日志有多个构建或测试总结，请提供同一次构建的日志。");
         if (summary == null && !reactor) warnings.add("日志中没有识别到整次测试的 Maven 总结行。");
-        return new LogFacts(outcome, summary);
+        return new LogFacts(outcome, summary, "FAILURE".equals(outcome) ? diagnostic : null);
     }
 
     private static LogFacts gradleLog(String source) {

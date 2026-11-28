@@ -7,8 +7,10 @@ import com.jundaodsj.insightops.server.repository.RepositoryAnalysisService.Impo
 import com.jundaodsj.insightops.server.repository.RepositoryAnalysisService.LaunchResult;
 import com.jundaodsj.insightops.server.repository.RepositoryProjectService;
 import com.jundaodsj.insightops.server.repository.RepositoryProjectBaselineService;
+import com.jundaodsj.insightops.server.repository.RepositoryProjectUpgradeService;
 import com.jundaodsj.insightops.repository.application.RepositoryProjectStore.BaselineLink;
 import com.jundaodsj.insightops.server.repository.RepositoryProjectService.ProjectDetail;
+import com.jundaodsj.insightops.server.workflow.AgentWorkflowRunService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -28,10 +30,13 @@ import java.util.UUID;
 public class RepositoryProjectController {
     private final RepositoryProjectService service;
     private final RepositoryProjectBaselineService baselines;
+    private final RepositoryProjectUpgradeService upgrades;
 
-    public RepositoryProjectController(RepositoryProjectService service, RepositoryProjectBaselineService baselines) {
+    public RepositoryProjectController(RepositoryProjectService service, RepositoryProjectBaselineService baselines,
+                                       RepositoryProjectUpgradeService upgrades) {
         this.service = service;
         this.baselines = baselines;
+        this.upgrades = upgrades;
     }
 
     @GetMapping
@@ -79,6 +84,25 @@ public class RepositoryProjectController {
             @RequestBody RepositoryProjectBaselineService.Capture body, HttpServletRequest request) {
         try {
             return response(request, baselines.capture(CurrentAccount.account(request).actor(), id, body));
+        } catch (IllegalArgumentException exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, exception.getMessage(), exception);
+        }
+    }
+
+    @GetMapping("/{id}/upgrade-profile")
+    public ApiResponse<RepositoryProjectUpgradeService.Profile> upgradeProfile(@PathVariable UUID id,
+                                                                              HttpServletRequest request) {
+        return response(request, upgrades.profile(CurrentAccount.actor(request), id));
+    }
+
+    @PostMapping("/{id}/upgrade-runs")
+    public ApiResponse<AgentWorkflowRunService.LaunchResult> upgrade(@PathVariable UUID id,
+            @RequestBody RepositoryProjectUpgradeService.Launch input, HttpServletRequest request) {
+        var account = CurrentAccount.account(request);
+        boolean admin = "SYSTEM_ADMIN".equals(account.systemRole());
+        try {
+            return response(request, upgrades.launch(account.actor(), admin,
+                    RepositoryAnalysisController.access(admin, account.role()), id, input, trace(request)));
         } catch (IllegalArgumentException exception) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, exception.getMessage(), exception);
         }

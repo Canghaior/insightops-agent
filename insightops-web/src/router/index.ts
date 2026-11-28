@@ -21,6 +21,7 @@ const router = createRouter({
     { path: '/business-systems/:id/edit', name: 'business-system-edit', component: () => import('@/views/BusinessSystemsView.vue') },
     { path: '/source-projects', name: 'source-projects', component: () => import('@/views/SourceProjectsView.vue') },
     { path: '/source-projects/:id', name: 'source-project', component: () => import('@/views/SourceProjectView.vue'), props: true },
+    { path: '/source-projects/:id/upgrade', name: 'source-project-upgrade', component: () => import('@/views/SourceProjectUpgradeView.vue'), props: true },
     { path: '/projects', name: 'projects', component: () => import('@/views/ProjectsView.vue') },
     { path: '/updates', name: 'updates', component: () => import('@/views/UpdatesView.vue') },
     { path: '/watch-rules', name: 'watch-rules', component: () => import('@/views/WatchRulesView.vue') },

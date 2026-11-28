@@ -4,6 +4,8 @@ import com.jundaodsj.insightops.identity.application.ActorContext;
 import com.jundaodsj.insightops.repository.application.RepositoryImportStore;
 import com.jundaodsj.insightops.repository.application.RepositoryImportStore.Import;
 import com.jundaodsj.insightops.repository.application.RepositoryProjectStore;
+import com.jundaodsj.insightops.repository.application.RepositoryProjectStore.Activity;
+import com.jundaodsj.insightops.repository.application.RepositoryProjectStore.ActivityView;
 import com.jundaodsj.insightops.repository.application.RepositoryProjectStore.Project;
 import com.jundaodsj.insightops.repository.application.RepositoryProjectStore.SavedImport;
 import com.jundaodsj.insightops.repository.application.RepositoryProjectStore.Task;
@@ -52,6 +54,24 @@ public class RepositoryProjectService {
         return new ProjectDetail(project, hasMore ? List.copyOf(tasks.subList(0, PAGE_SIZE)) : tasks, hasMore,
                 projects.baseline(project).orElse(null));
     }
+
+    public ActivityPage activity(ActorContext actor, UUID projectId, ActivityView view, int page) {
+        if (page < 0 || page > Integer.MAX_VALUE / PAGE_SIZE) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "项目记录页码无效。");
+        }
+        requireProject(actor, projectId);
+        List<Activity> rows = projects.activity(actor, projectId, view, page * PAGE_SIZE, PAGE_SIZE + 1);
+        boolean hasMore = rows.size() > PAGE_SIZE;
+        return new ActivityPage(hasMore ? List.copyOf(rows.subList(0, PAGE_SIZE)) : rows, hasMore);
+    }
+
+    public Activity activityEntry(ActorContext actor, UUID projectId, UUID entryId) {
+        requireProject(actor, projectId);
+        return projects.activityEntry(actor, projectId, entryId).orElseThrow(() ->
+                new ResponseStatusException(HttpStatus.NOT_FOUND, "找不到该项目记录。"));
+    }
+
+    public record ActivityPage(List<Activity> items, boolean hasMore) {}
 
     @Transactional
     public Project create(ActorContext actor, UUID importId, String name) {

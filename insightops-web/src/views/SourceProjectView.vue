@@ -1,48 +1,79 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
-
+import { computed, defineAsyncComponent, onUnmounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import {
-  getSourceProject, launchSourceProjectTask, sourceProjectError,
-  type ProjectTaskRequest, type SourceProject, type SourceProjectBaseline, type SourceProjectDetail,
+  getProjectActivityEntry, getSourceProject, launchSourceProjectTask, sourceProjectError,
+  type ProjectActivity, type ProjectTaskRequest, type SourceProject, type SourceProjectBaseline, type SourceProjectDetail,
 } from '@/api/repositoryProjects'
+import ProjectActivityList from '@/components/ProjectActivityList.vue'
+import ProjectRunPanel from '@/components/ProjectRunPanel.vue'
 import ResearchModelPicker from '@/components/ResearchModelPicker.vue'
-import SourceProjectUpdate from '@/components/SourceProjectUpdate.vue'
 import SourceProjectBaselineCapture from '@/components/SourceProjectBaselineCapture.vue'
+import SourceProjectUpdate from '@/components/SourceProjectUpdate.vue'
+import SourceProjectUpgradeView from './SourceProjectUpgradeView.vue'
+import { projectLocation, workspaceTabs, type WorkspaceTab } from '@/utils/projectWorkspace'
 
+const ReportsView = defineAsyncComponent(() => import('./ReportsView.vue'))
+const ProjectTrialPanel = defineAsyncComponent(() => import('@/components/ProjectTrialPanel.vue'))
 const props = defineProps<{ id: string }>()
-const detail = ref<SourceProjectDetail | null>(null)
-const page = ref(0)
+const router = useRouter()
+const route = useRoute()
+const tabs = Object.entries(workspaceTabs) as [WorkspaceTab, string][]
+const tab = computed<WorkspaceTab>(() => {
+  const value = route.query.tab
+  return typeof value === 'string' && Object.hasOwn(workspaceTabs, value) ? value as WorkspaceTab : 'ask'
+})
+const entryId = computed(() => typeof route.query.entry === 'string' ? route.query.entry : '')
+const detail = ref<SourceProjectDetail>()
+const entry = ref<ProjectActivity>()
 const question = ref('')
 const modelChoice = ref('')
 const loading = ref(false)
+const loadingEntry = ref(false)
 const submitting = ref(false)
+const settingsOpen = ref(false)
 const updating = ref(false)
 const capturingBaseline = ref(false)
 const error = ref('')
+const entryError = ref('')
 const launchError = ref('')
 const notice = ref('')
 let pending: ProjectTaskRequest | undefined
 let loadSequence = 0
+let entrySequence = 0
 
-const taskStatus: Record<string, string> = {
-  CREATED: '排队中', RUNNING: '进行中', SUCCEEDED: '已完成', FAILED: '失败',
-  PAUSED: '已暂停', CANCELLED: '已取消', INTERRUPTED: '已中断', TIMED_OUT: '超时',
-}
-
-async function load(targetPage: number) {
-  const id = props.id
+async function load() {
   const sequence = ++loadSequence
   loading.value = true
   error.value = ''
   try {
-    const current = await getSourceProject(id, targetPage)
-    if (sequence !== loadSequence) return
-    detail.value = current
-    page.value = targetPage
+    const data = await getSourceProject(props.id, 0)
+    if (sequence === loadSequence) detail.value = data
   } catch (reason) {
-    if (sequence === loadSequence) error.value = sourceProjectError(reason, '无法读取项目和任务历史。')
+    if (sequence === loadSequence) error.value = sourceProjectError(reason, '无法读取源码项目。')
   } finally {
     if (sequence === loadSequence) loading.value = false
+  }
+}
+
+async function loadEntry() {
+  const sequence = ++entrySequence
+  const id = entryId.value
+  entry.value = undefined
+  entryError.value = ''
+  loadingEntry.value = !!id
+  if (!id) return
+  try {
+    const data = await getProjectActivityEntry(props.id, id)
+    if (sequence !== entrySequence) return
+    if ((tab.value === 'reports' && !data.reportId) || (tab.value === 'trial' && !data.trialReady) ||
+      (data.kind === 'TRIAL' && tab.value !== 'trial' && tab.value !== 'reports')) {
+      entryError.value = '这条记录无法在当前入口打开，请从项目历史选择。'
+    } else entry.value = data
+  } catch (reason) {
+    if (sequence === entrySequence) entryError.value = sourceProjectError(reason, '找不到该项目记录。')
+  } finally {
+    if (sequence === entrySequence) loadingEntry.value = false
   }
 }
 
@@ -50,23 +81,21 @@ async function launch() {
   const project = detail.value?.project
   const focus = question.value.trim()
   if (!project || !focus || submitting.value) return
-  const version = project.version
   const model = modelChoice.value
-  if (!pending || pending.focus !== focus || pending.version !== version || pending.modelChoice !== model) {
-    pending = { requestId: globalThis.crypto.randomUUID(), version, focus, modelChoice: model }
+  if (!pending || pending.focus !== focus || pending.version !== project.version || pending.modelChoice !== model) {
+    pending = { requestId: globalThis.crypto.randomUUID(), version: project.version, focus, modelChoice: model }
   }
+  const submitted = pending
   submitting.value = true
   launchError.value = ''
-  notice.value = ''
   try {
-    await launchSourceProjectTask(project.id, pending)
-    if (props.id !== project.id) return
+    const result = await launchSourceProjectTask(project.id, submitted)
+    if (pending !== submitted) return
     pending = undefined
     question.value = ''
-    notice.value = '任务已提交，可以在下方打开运行详情。'
-    await load(0)
+    if (tab.value === 'ask' && !entryId.value) await router.push(projectLocation(project.id, 'ask', result.runId))
   } catch (reason) {
-    if (props.id === project.id) launchError.value = sourceProjectError(reason, '无法提交项目任务，请重试。')
+    if (pending === submitted) launchError.value = sourceProjectError(reason, '无法提交项目问题，请重试。')
   } finally {
     if (props.id === project.id) submitting.value = false
   }
@@ -77,141 +106,159 @@ function sourceUpdated(project: SourceProject) {
   capturingBaseline.value = false
   updating.value = false
   notice.value = '已保存源码 v' + project.version + '。'
-  void load(page.value)
+  void load()
+}
+
+function configureBaseline() {
+  settingsOpen.value = true
+  updating.value = false
+  capturingBaseline.value = true
 }
 
 function baselineSaved(baseline: SourceProjectBaseline) {
   if (detail.value) detail.value = { ...detail.value, baseline }
   capturingBaseline.value = false
-}
-
-function taskTitle(value: string) {
-  const separator = value.indexOf('\n')
-  return value.startsWith('整仓分析 · ') && separator >= 0 ? value.slice(separator + 1) : value
+  settingsOpen.value = false
+  notice.value = '当前源码版本的运行基线已保存。'
 }
 
 watch(() => props.id, () => {
-  detail.value = null
+  detail.value = undefined
   question.value = ''
   pending = undefined
   notice.value = ''
   launchError.value = ''
+  settingsOpen.value = false
   updating.value = false
   capturingBaseline.value = false
   submitting.value = false
-  void load(0)
+  void load()
 }, { immediate: true })
+watch([() => props.id, tab, entryId], loadEntry, { immediate: true })
+onUnmounted(() => { loadSequence++; entrySequence++; pending = undefined })
 </script>
 
 <template>
-  <section>
+  <section class="source-workspace">
     <RouterLink class="back" to="/source-projects">← 源码项目</RouterLink>
-    <p v-if="error" class="source-error" role="alert">{{ error }}</p>
+    <p v-if="error" class="stream-error" role="alert">
+      {{ error }}
+      <button type="button" class="text-button" @click="load">重新读取</button>
+    </p>
     <p v-if="loading && !detail" role="status">正在打开项目…</p>
     <template v-if="detail">
-      <div class="section-heading project-heading">
+      <header class="section-heading workspace-heading">
         <div>
           <h2>{{ detail.project.name }}</h2>
           <p>
             源码 v{{ detail.project.version }} · {{ detail.project.fileCount.toLocaleString() }} 个文本文件
-            · {{ detail.project.rootName }}
+            · {{ detail.baseline ? '已保存运行基线' : '待补运行基线' }}
           </p>
         </div>
-        <button v-if="!updating" type="button" class="secondary-button" @click="updating = true">更新源码</button>
-      </div>
-      <SourceProjectUpdate
-        v-if="updating" :project-id="detail.project.id" :version="detail.project.version"
-        @updated="sourceUpdated" @cancel="updating = false"
-      />
-      <section class="panel project-baseline" aria-labelledby="source-project-baseline">
-        <div class="project-baseline-header">
-          <div>
-            <h3 id="source-project-baseline">升级评估</h3>
-            <p v-if="detail.baseline">
-              运行基线 · 源码 v{{ detail.project.version }} · {{ new Date(detail.baseline.capturedAt).toLocaleString('zh-CN') }}
-            </p>
-            <p v-else>添加运行基线后，可带上这版源码和运行资料发起升级评估。</p>
-          </div>
-          <div class="baseline-buttons">
-            <RouterLink
-              v-if="detail.baseline" class="primary-button"
-              :to="{ name: 'source-project-upgrade', params: { id: detail.project.id } }"
-            >开始升级评估</RouterLink>
-            <RouterLink
-              v-if="detail.baseline" class="secondary-button"
-              :to="{ name: 'business-system', params: { id: detail.baseline.systemId }, hash: '#system-run-history' }"
-            >升级评估历史</RouterLink>
-            <button
-              v-if="!capturingBaseline" type="button" class="secondary-button"
-              @click="capturingBaseline = true"
-            >{{ detail.baseline ? '更新运行基线' : '添加运行基线' }}</button>
-          </div>
+        <button
+          class="secondary-button" type="button" :aria-expanded="settingsOpen" aria-controls="workspace-source-settings"
+          @click="settingsOpen = !settingsOpen"
+        >
+          源码与基线
+        </button>
+      </header>
+      <nav class="workspace-tabs" aria-label="项目操作">
+        <RouterLink
+          v-for="[key, label] in tabs" :key="key" :to="projectLocation(id, key)"
+          :aria-current="tab === key ? 'page' : undefined" :class="{ active: tab === key }"
+        >
+          {{ label }}
+        </RouterLink>
+      </nav>
+
+      <section v-if="settingsOpen" id="workspace-source-settings" class="panel source-settings" aria-label="源码与运行基线">
+        <div class="workspace-actions">
+          <button type="button" class="secondary-button" @click="updating = true; capturingBaseline = false">更新源码</button>
+          <button type="button" class="secondary-button" @click="configureBaseline">
+            {{ detail.baseline ? '更新运行基线' : '添加运行基线' }}
+          </button>
         </div>
+        <SourceProjectUpdate
+          v-if="updating" :project-id="id" :version="detail.project.version"
+          @updated="sourceUpdated" @cancel="updating = false"
+        />
         <SourceProjectBaselineCapture
-          v-if="capturingBaseline" :project-id="detail.project.id" :source-version="detail.project.version"
+          v-if="capturingBaseline" :project-id="id" :source-version="detail.project.version"
           @saved="baselineSaved" @cancel="capturingBaseline = false"
         />
       </section>
-      <div class="workspace-columns">
-        <form class="panel task-form" @submit.prevent="launch">
-          <h3>新建任务</h3>
-          <label>问题或任务要求
-            <textarea
-              v-model="question" maxlength="32000" rows="6" :disabled="submitting"
-              placeholder="例如，请按源码证据列出最值得优先升级的 3 项，说明涉及的业务流程和验证方法。" required
-            />
-          </label>
-          <ResearchModelPicker v-model="modelChoice" :disabled="submitting" />
-          <p class="task-hint">模型会收到回答此任务所需的源码片段。</p>
-          <div>
-            <button class="primary-button" type="submit" :disabled="submitting || !question.trim()">
-              {{ submitting ? '正在提交…' : '启动任务' }}
-            </button>
-          </div>
-          <p v-if="launchError" class="source-error" role="alert">{{ launchError }}</p>
-          <p v-if="notice" role="status">{{ notice }}</p>
-        </form>
-        <section class="panel task-history" aria-labelledby="project-task-history">
-          <header>
-            <h3 id="project-task-history">任务历史</h3>
-            <button type="button" class="text-button" :disabled="loading" @click="load(page)">刷新</button>
-          </header>
-          <ul v-if="detail.tasks.length">
-            <li v-for="task in detail.tasks" :key="task.runId">
-              <RouterLink :to="{ name: 'run-detail', params: { runId: task.runId } }">{{ taskTitle(task.question) }}</RouterLink>
-              <p>{{ taskStatus[task.status] || task.status }} · 源码 v{{ task.version }} · {{ new Date(task.createdAt).toLocaleString('zh-CN') }}</p>
-            </li>
-          </ul>
-          <p v-else>{{ loading ? '正在读取任务…' : '暂无任务。' }}</p>
-          <nav v-if="page || detail.hasMore" aria-label="任务历史分页">
-            <button type="button" class="secondary-button" :disabled="!page || loading" @click="load(page - 1)">上一页</button>
-            <button type="button" class="secondary-button" :disabled="!detail.hasMore || loading" @click="load(page + 1)">下一页</button>
-          </nav>
-        </section>
+      <p v-if="notice" role="status" class="success-notice">{{ notice }}</p>
+
+      <p v-if="loadingEntry" role="status">正在打开项目记录…</p>
+      <div v-else-if="entryError" role="alert" class="stream-error">
+        {{ entryError }} <RouterLink :to="projectLocation(id, 'history')">查看项目历史</RouterLink>
       </div>
+      <template v-else-if="entry">
+        <div class="workspace-actions">
+          <RouterLink class="text-button" :to="projectLocation(id, tab)">
+            ← {{
+              tab === 'ask' ? '继续提问' : tab === 'upgrade' ? '发起新评估' : tab === 'trial' ? '选择试改依据' : workspaceTabs[tab]
+            }}
+          </RouterLink>
+          <RouterLink
+            v-if="tab === 'reports' && entry.trialReady" class="primary-button"
+            :to="projectLocation(id, 'trial', entry.id)"
+          >
+            基于此报告试改
+          </RouterLink>
+        </div>
+        <ReportsView v-if="tab === 'reports' && entry.reportId" :key="entry.reportId" :project-report-id="entry.reportId" />
+        <ProjectTrialPanel v-else-if="tab === 'trial'" :key="entry.id" :project-id="id" :entry="entry" />
+        <ProjectRunPanel v-else :key="entry.id" :project-id="id" :entry="entry" />
+      </template>
+
+      <form v-else-if="tab === 'ask'" class="panel workspace-form" @submit.prevent="launch">
+        <h3>向项目提问</h3>
+        <label>问题
+          <textarea
+            v-model="question" maxlength="32000" rows="5" :disabled="submitting" required
+            placeholder="例如：待上架件数来自哪里？请给出文件、行号和取数条件。"
+          />
+        </label>
+        <details><summary>研究模型</summary><ResearchModelPicker v-model="modelChoice" :disabled="submitting" /></details>
+        <p class="subtle">本次使用已保存的源码 v{{ detail.project.version }}，相关片段会提供给所选模型。</p>
+        <p v-if="launchError" class="stream-error" role="alert">{{ launchError }}</p>
+        <button class="primary-button" type="submit" :disabled="submitting || !question.trim()">
+          {{ submitting ? '正在提交…' : '开始问答' }}
+        </button>
+      </form>
+      <template v-else-if="tab === 'upgrade'">
+        <SourceProjectUpgradeView
+          v-if="detail.baseline" :id="id" :key="detail.baseline.baselineId" embedded
+          @started="run => router.push(projectLocation(id, 'upgrade', run))"
+        />
+        <div v-else class="panel workspace-form">
+          <h3>升级评估</h3>
+          <p>保存当前源码版本的运行基线后，可自动带出组件、当前版本和 JDK。</p>
+          <button type="button" class="primary-button" @click="configureBaseline">添加运行基线</button>
+        </div>
+      </template>
+      <ProjectActivityList v-else :project-id="id" :view="tab === 'history' ? 'HISTORY' : tab === 'reports' ? 'REPORTS' : 'TRIAL_REPORTS'" />
     </template>
   </section>
 </template>
 
 <style scoped>
-.project-heading { margin-top: 12px; }
-.project-baseline { padding: 16px 20px; margin-bottom: 16px; }
-.project-baseline-header { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
-.project-baseline-header h3 { margin: 0; }
-.project-baseline-header p { margin: 6px 0 0; color: var(--muted); }
-.baseline-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
-.workspace-columns { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px; align-items: start; }
-.task-form, .task-history { display: grid; gap: 14px; padding: 20px; }
-.task-form h3, .task-history h3, .task-form p, .task-history p { margin: 0; }
-.task-form label { display: grid; gap: 8px; }
-.task-form textarea { min-width: 0; resize: vertical; border: 1px solid var(--line); border-radius: 8px; padding: 12px; background: var(--panel-soft); color: inherit; }
-.task-history header, .task-history nav { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.task-history ul { display: grid; list-style: none; margin: 0; padding: 0; }
-.task-history li { display: grid; gap: 5px; padding: 12px 0; border-top: 1px solid var(--line); }
-.task-history li a { overflow-wrap: anywhere; }
-.task-history p, .task-hint { color: var(--muted); font-size: .9rem; }
-.source-error { color: var(--danger, #df7378); }
-@media (max-width: 950px) {
-  .workspace-columns { grid-template-columns: minmax(0, 1fr); }
-}
+.source-workspace { display: grid; gap: 16px; }
+.workspace-heading { margin: 0; gap: 14px; }
+.workspace-tabs { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; border-bottom: 1px solid var(--line); }
+.workspace-tabs a { color: var(--muted); text-decoration: none; padding: 11px 13px; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.workspace-tabs a:is(.active, :hover) { color: var(--text); }
+.workspace-tabs a.active { border-bottom-color: var(--accent); font-weight: 650; }
+.workspace-tabs a:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 4px; }
+.workspace-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+.source-settings { padding: 16px 20px; display: grid; gap: 12px; }
+.source-settings .workspace-actions { justify-content: flex-start; }
+.workspace-form { display: grid; gap: 15px; padding: 22px; max-width: 860px; }
+.workspace-form :is(h3, p) { margin: 0; }
+.workspace-form label { display: grid; gap: 8px; }
+.workspace-form textarea { min-width: 0; resize: vertical; border: 1px solid var(--line); border-radius: 8px; padding: 12px; background: var(--panel-soft); color: inherit; }
+.workspace-form summary { color: var(--muted); cursor: pointer; }
+.workspace-form details[open] summary { margin-bottom: 10px; }
+.workspace-form button { justify-self: start; }
 </style>

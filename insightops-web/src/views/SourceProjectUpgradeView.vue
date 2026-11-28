@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { isAxiosError } from 'axios'
 import ResearchModelPicker from '@/components/ResearchModelPicker.vue'
 import { originalUrl } from '@/api/engineeringBaselines'
 import { launchProjectUpgrade, projectUpgradeProfile, sourceProjectError, type ProjectUpgradeProfile } from '@/api/repositoryProjects'
+import { projectLocation } from '@/utils/projectWorkspace'
 
-const props = defineProps<{ id: string }>()
+const props = defineProps<{ id: string; embedded?: boolean }>()
+const emit = defineEmits<{ started: [runId: string] }>()
 const router = useRouter()
 const profile = ref<ProjectUpgradeProfile>()
 const componentId = ref('')
@@ -59,7 +61,9 @@ async function launch() {
   error.value = ''
   try {
     const result = await launchProjectUpgrade(props.id, { ...payload, requestId: attempt.id })
-    if (current === generation) await router.push({ name: 'run-detail', params: { runId: result.runId } })
+    if (current !== generation) return
+    if (props.embedded) emit('started', result.runId)
+    else await router.push(projectLocation(props.id, 'upgrade', result.runId))
   } catch (reason) {
     if (current !== generation) return
     stale.value = isAxiosError(reason) && reason.response?.status === 409
@@ -68,16 +72,17 @@ async function launch() {
 }
 
 watch(() => props.id, load, { immediate: true })
+onUnmounted(() => { generation++ })
 </script>
 
 <template>
   <section class="project-upgrade">
-    <RouterLink class="back" :to="{ name: 'source-project', params: { id } }">← 返回源码项目</RouterLink>
-    <div class="section-heading"><h2>{{ profile ? profile.name + ' 升级评估' : '项目升级评估' }}</h2></div>
+    <RouterLink v-if="!embedded" class="back" :to="projectLocation(id, 'upgrade')">← 返回源码项目</RouterLink>
     <p v-if="loading" role="status" class="subtle">正在读取运行基线…</p>
     <p v-if="error" class="stream-error" role="alert">{{ error }}</p>
     <button v-if="stale || (error && !profile)" class="secondary-button" type="button" @click="load">重新读取基线</button>
     <form v-if="profile && selected && profile.java" class="panel upgrade-form" @submit.prevent="launch">
+      <h3>升级评估</h3>
       <div class="upgrade-fields">
         <label>组件
           <select v-model="componentId" :disabled="submitting">
@@ -102,7 +107,7 @@ watch(() => props.id, load, { immediate: true })
         </select>
         <input v-else v-model.trim="target" :disabled="submitting" required maxlength="80" placeholder="例如 4.1.5.RELEASE" />
       </label>
-      <p v-if="selected.targets.length" class="subtle" id="target-note">可选版本来自已归档的官方发布说明。</p>
+      <p v-if="selected.targets.length" id="target-note" class="subtle">可选版本来自已归档的官方发布说明。</p>
       <div class="upgrade-actions">
         <button class="primary-button" type="submit" :disabled="submitting || stale || !target.trim()">
           {{ submitting ? '正在启动…' : '确认目标版本并运行' }}
@@ -121,6 +126,7 @@ watch(() => props.id, load, { immediate: true })
 <style scoped>
 .project-upgrade { max-width: 900px; }
 .upgrade-form { display: grid; gap: 16px; padding: 22px; }
+.upgrade-form h3 { margin: 0; }
 .upgrade-fields { display: grid; grid-template-columns: minmax(0, 1.4fr) repeat(2, minmax(0, 1fr)); gap: 14px; align-items: center; }
 .upgrade-fields label, .target { display: grid; gap: 7px; min-width: 0; }
 .upgrade-fields > div { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; overflow-wrap: anywhere; }

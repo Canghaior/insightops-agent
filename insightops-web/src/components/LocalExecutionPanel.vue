@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
+import type { RouteLocationRaw } from 'vue-router'
 import { displayTime, evidenceError } from '@/api/buildEvidence'
 import type { TaskFields } from '@/api/reportTasks'
 import { cancelLocalExecution, fetchLocalEvidence, fetchLocalExecution, fetchLocalPatch, localExecutionOverview,
   startLocalExecution, type LocalExecutionDetail, type LocalOverview, type LocalRun, type LocalRunEvent,
   type LocalRunStatus, type RegressionComparison } from '@/api/localExecution'
 
-const props = defineProps<{ reportId: string; taskVersionId: string; frozenTask: TaskFields }>()
+const props = defineProps<{ reportId: string; taskVersionId: string; frozenTask: TaskFields
+  initialRunId?: string; reportLocation?: RouteLocationRaw; scopePaths?: string[] }>()
 const emit = defineEmits<{ completed: [] }>()
 const statusLabels: Record<LocalRunStatus, string> = {
   QUEUED: '已受理', ANALYZING: '分析工程', BASELINE: '验证原始版本', EDITING: '试改与核对', TESTING: '测试候选版本',
@@ -26,7 +28,7 @@ const instruction = ref([frozen.question, frozen.inScope, frozen.deliverable, fr
 const listedPaths = frozen.inScope.match(/(?:src\/(?:main|test)\/[\w.$/-]*|\bpom\.xml\b|\bREADME\.md\b)/g) ?? []
 const scopedPaths = listedPaths.filter(path => !path.includes('..')).map(path =>
   path.endsWith('/') || path.split('/').at(-1)?.includes('.') ? path : path + '/')
-const scopes = ref([...new Set(scopedPaths)].join('\n'))
+const scopes = ref((props.scopePaths ?? [...new Set(scopedPaths)]).join('\n'))
 const selectedClasses = ref(false)
 const classNames = ref('')
 const tests = computed(() => [...new Set(classNames.value.trim().split(/[\s,，]+/).filter(Boolean))])
@@ -57,9 +59,10 @@ async function load() {
     const information = await localExecutionOverview(props.reportId, props.taskVersionId)
     if (disposed) return
     overview.value = information
-    selectedWorkspace.value = information.workspaces[0]?.id ?? ''
+    selectedWorkspace.value = props.reportLocation && information.workspaces.length > 1 ? '' : information.workspaces[0]?.id ?? ''
     selectedModel.value = information.models.find(model => model.id === 'gpt-6.2-astra')?.id ?? information.models[0]?.id ?? ''
-    if (information.runs.length) await inspect(information.runs[0]!.id)
+    const initial = props.initialRunId ?? information.runs[0]?.id
+    if (initial) await inspect(initial)
   } catch (cause) {
     if (!disposed) error.value = evidenceError(cause, '无法读取本地工程运行。')
   }
@@ -177,6 +180,8 @@ function written(event: LocalRunEvent) {
 
 <template>
   <p v-if="!overview && error" class="stream-error" role="alert">{{ error }}</p>
+  <p v-else-if="reportLocation && !overview" class="subtle" role="status">正在读取本地工程环境…</p>
+  <p v-else-if="reportLocation && !overview?.enabled" class="subtle">当前实例未开启本地工程执行。</p>
   <section v-if="overview?.enabled" aria-label="本地工程执行" class="local-execution">
     <header><h5>本地工程执行</h5></header>
     <p v-if="!overview.taskReady">任务就绪且关联冻结的工程基线后，可从指定 Git 提交本地试改。</p>
@@ -186,12 +191,12 @@ function written(event: LocalRunEvent) {
       <summary>发起本地试改</summary>
       <form @submit.prevent="start">
         <div class="fields">
-          <label>本地仓库 <select v-model="selectedWorkspace"><option v-for="item in overview.workspaces" :key="item.id" :value="item.id">{{ item.id }}</option></select></label>
+          <label>本地仓库 <select v-model="selectedWorkspace" required><option v-if="reportLocation" disabled value="">选择登记仓库</option><option v-for="item in overview.workspaces" :key="item.id" :value="item.id">{{ item.id }}</option></select></label>
           <label>执行模型 <select v-model="selectedModel"><option v-for="item in overview.models" :key="item.id" :value="item.id">{{ item.label }} · {{ item.provider }}</option></select></label>
         </div>
         <p v-if="workspace" class="revision">Git 起点 <code>{{ workspace.revision }}</code></p>
         <label>本地改动指令 <textarea v-model="instruction" :maxlength="6000" rows="4" required placeholder="说明要改变的行为、要保留的行为和需要验证的结果。" /></label>
-        <label>允许写入的路径 <textarea v-model="scopes" rows="3" required aria-describedby="local-execution-path-help" placeholder="src/main/java/模块目录/&#10;src/test/java/模块目录/" /></label>
+        <label>允许写入的路径 <textarea v-model="scopes" :readonly="!!scopePaths" rows="3" required aria-describedby="local-execution-path-help" placeholder="src/main/java/模块目录/&#10;src/test/java/模块目录/" /></label>
         <p id="local-execution-path-help" class="hint">{{ scopedPaths.length ? '已从冻结任务范围提取路径，请核对。' : '冻结任务范围未列出具体路径，请填写本次授权的文件或目录。' }}每行一个，目录以 / 结尾。系统将在首次模型调用前执行原版本测试。</p>
         <label>构建方案 <select v-model="selectedClasses"><option :value="false">Maven test · 默认测试范围</option><option :value="true">Maven test · 指定测试类</option></select></label>
         <label v-if="selectedClasses">测试类名 <textarea v-model="classNames" rows="2" placeholder="AmountRuleTest, AmountRuleRegressionTest" required /></label>
@@ -240,7 +245,8 @@ function written(event: LocalRunEvent) {
       <div v-if="current.run.finishedAt" class="actions">
         <button v-if="current.run.patchSha256" type="button" class="secondary-button" @click="showPatch">查看实际补丁</button>
         <button type="button" class="secondary-button" :disabled="downloadBusy" @click="download">下载本地运行原件</button>
-        <a v-if="current.run.verificationId" :href="'#verification-' + current.run.verificationId">查看关联验证</a>
+        <RouterLink v-if="reportLocation && current.run.verificationId" :to="reportLocation">查看项目报告与验证</RouterLink>
+        <a v-else-if="current.run.verificationId" :href="'#verification-' + current.run.verificationId">查看关联验证</a>
       </div>
       <pre v-if="patch" aria-label="实际补丁">{{ patch }}</pre>
     </article>

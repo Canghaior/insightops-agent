@@ -28,6 +28,25 @@ export interface SourceProjectTask {
   createdAt: string
 }
 
+export type ProjectActivityView = 'HISTORY' | 'REPORTS' | 'TRIAL_REPORTS'
+export type ProjectActivityKind = 'QUESTION' | 'UPGRADE' | 'DECISION' | 'TRIAL'
+export interface ProjectActivity {
+  id: string
+  runId: string
+  kind: ProjectActivityKind
+  title: string
+  status: string
+  sourceVersion: number | null
+  currentVersion: string | null
+  targetVersion: string | null
+  createdAt: string
+  reportId: string | null
+  reportTitle: string | null
+  trialReady: boolean
+  taskVersionId: string | null
+}
+export interface ProjectActivityPage { items: ProjectActivity[]; hasMore: boolean }
+
 export interface SourceProjectBaseline {
   systemId: string
   baselineId: string
@@ -94,6 +113,16 @@ export async function createSourceProject(importId: string, name: string) {
 export async function getSourceProject(id: string, page: number) {
   const response = await apiClient.get<{ data: SourceProjectDetail }>(base + '/' + id, { params: { page } })
   return response.data.data
+}
+
+export async function getProjectActivity(id: string, view: ProjectActivityView, page: number) {
+  const path = `${base}/${encodeURIComponent(id)}/activity`
+  return (await apiClient.get<{ data: ProjectActivityPage }>(path, { params: { view, page } })).data.data
+}
+
+export async function getProjectActivityEntry(id: string, entry: string) {
+  const path = `${base}/${encodeURIComponent(id)}/activity/${encodeURIComponent(entry)}`
+  return (await apiClient.get<{ data: ProjectActivity }>(path)).data.data
 }
 
 export async function captureProjectBaseline(id: string, input: ProjectBaselineCapture) {

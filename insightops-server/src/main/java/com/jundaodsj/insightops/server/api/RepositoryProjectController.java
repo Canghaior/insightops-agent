@@ -1,6 +1,8 @@
 package com.jundaodsj.insightops.server.api;
 
 import com.jundaodsj.insightops.repository.application.RepositoryProjectStore.Project;
+import com.jundaodsj.insightops.repository.application.RepositoryProjectStore.Activity;
+import com.jundaodsj.insightops.repository.application.RepositoryProjectStore.ActivityView;
 import com.jundaodsj.insightops.repository.application.RepositoryProjectStore.SavedImport;
 import com.jundaodsj.insightops.server.auth.CurrentAccount;
 import com.jundaodsj.insightops.server.repository.RepositoryAnalysisService.ImportStatus;
@@ -58,6 +60,19 @@ public class RepositoryProjectController {
     public ApiResponse<ProjectDetail> detail(@PathVariable UUID id, @RequestParam(defaultValue = "0") int page,
                                              HttpServletRequest request) {
         return response(request, service.detail(CurrentAccount.account(request).actor(), id, page));
+    }
+
+    @GetMapping("/{id}/activity")
+    public ApiResponse<RepositoryProjectService.ActivityPage> activity(@PathVariable UUID id,
+            @RequestParam(defaultValue = "HISTORY") ActivityView view, @RequestParam(defaultValue = "0") int page,
+            HttpServletRequest request) {
+        return response(request, service.activity(CurrentAccount.actor(request), id, view, page));
+    }
+
+    @GetMapping("/{id}/activity/{entryId}")
+    public ApiResponse<Activity> activityEntry(@PathVariable UUID id, @PathVariable UUID entryId,
+                                               HttpServletRequest request) {
+        return response(request, service.activityEntry(CurrentAccount.actor(request), id, entryId));
     }
 
     @PostMapping("/{id}/imports/{importId}")

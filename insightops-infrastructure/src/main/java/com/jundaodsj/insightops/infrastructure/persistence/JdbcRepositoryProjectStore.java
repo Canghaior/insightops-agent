@@ -24,6 +24,51 @@ public class JdbcRepositoryProjectStore implements RepositoryProjectStore {
             ) i
             where
             """;
+    private static final String PROJECT_ACTIVITY = """
+            with project_runs as (
+                select r.id as run_id, 'QUESTION' as kind, left(r.question,240) as title, r.status,
+                    i.project_version as source_version, null::text as current_version, null::text as target_version,
+                    r.created_at, false as has_baseline
+                from repository_project_run t
+                join repository_import i on i.id=t.import_id and i.project_id=t.project_id
+                join agent_run r on r.id=t.run_id
+                where t.project_id=:project and i.workspace_id=:workspace and i.owner_user_id=:owner
+                    and r.workspace_id=:workspace and r.owner_user_id=:owner
+                union all
+                select r.id, case when w.input_snapshot->>'assessmentType'='SYSTEM_DECISION' then 'DECISION' else 'UPGRADE' end,
+                    left(coalesce(w.input_snapshot->>'decisionQuestion',w.input_snapshot->>'projectName',r.question),240), r.status,
+                    source.project_version, w.input_snapshot->>'currentVersion', w.input_snapshot->>'targetVersion',
+                    r.created_at, w.input_snapshot #>> '{engineeringBaseline,baseline,id}' is not null
+                from agent_workflow_run w
+                join agent_run r on r.id=w.run_id and r.workspace_id=w.workspace_id and r.owner_user_id=w.owner_user_id
+                left join lateral (
+                    select i.project_version from repository_project_baseline b
+                    join repository_import i on i.id=b.import_id and i.project_id=b.project_id
+                    where b.project_id=:project and b.system_id=w.business_system_id
+                        and b.baseline_id::text=w.input_snapshot #>> '{engineeringBaseline,baseline,id}'
+                    order by b.captured_at desc limit 1
+                ) source on true
+                where w.workspace_id=:workspace and w.owner_user_id=:owner
+                    and exists (select 1 from repository_project_baseline b where b.project_id=:project
+                        and b.system_id=w.business_system_id)
+                    and not exists (select 1 from repository_project_run t where t.project_id=:project and t.run_id=r.id)
+            ), research as (
+                select p.run_id as id, p.run_id, p.kind, p.title, p.status, p.source_version,
+                    p.current_version, p.target_version, p.created_at, r.id as report_id, r.title as report_title,
+                    r.id is not null and p.has_baseline as trial_ready, null::uuid as task_version_id
+                from project_runs p left join research_report r on r.source_run_id=p.run_id
+                    and r.workspace_id=:workspace and r.user_id=:owner
+            ), activity as (
+                select * from research
+                union all
+                select e.id, p.run_id, 'TRIAL', left(t.fields->>'question',240), e.status, p.source_version,
+                    p.current_version, p.target_version, e.created_at, p.report_id, p.report_title, true, t.id
+                from research p join local_engineering_run e on e.report_id=p.report_id
+                join report_engineering_task_version t on t.report_id=e.report_id and t.id=e.task_version_id
+                where e.workspace_id=:workspace and e.actor_id=:owner
+            )
+            select * from activity
+            """;
     private final JdbcClient jdbc;
 
     public JdbcRepositoryProjectStore(JdbcClient jdbc) {
@@ -108,6 +153,32 @@ public class JdbcRepositoryProjectStore implements RepositoryProjectStore {
                 .query((rs, row) -> new Task(rs.getObject("id", UUID.class), rs.getString("question"),
                         rs.getString("status"), rs.getInt("project_version"), rs.getTimestamp("created_at").toInstant()))
                 .list();
+    }
+
+    @Override
+    public List<Activity> activity(ActorContext actor, UUID projectId, ActivityView view, int offset, int limit) {
+        String filter = switch (view) {
+            case HISTORY -> "";
+            case REPORTS -> " where kind<>'TRIAL' and report_id is not null";
+            case TRIAL_REPORTS -> " where kind<>'TRIAL' and trial_ready";
+        };
+        return scoped(PROJECT_ACTIVITY + filter + " order by created_at desc,id desc offset :offset limit :limit", actor)
+                .param("project", projectId).param("offset", offset).param("limit", limit)
+                .query(JdbcRepositoryProjectStore::readActivity).list();
+    }
+
+    @Override
+    public Optional<Activity> activityEntry(ActorContext actor, UUID projectId, UUID entryId) {
+        return scoped(PROJECT_ACTIVITY + " where id=:entry", actor).param("project", projectId).param("entry", entryId)
+                .query(JdbcRepositoryProjectStore::readActivity).optional();
+    }
+
+    private static Activity readActivity(ResultSet rs, int row) throws SQLException {
+        return new Activity(rs.getObject("id", UUID.class), rs.getObject("run_id", UUID.class),
+                ActivityKind.valueOf(rs.getString("kind")), rs.getString("title"), rs.getString("status"),
+                rs.getObject("source_version", Integer.class), rs.getString("current_version"), rs.getString("target_version"),
+                rs.getTimestamp("created_at").toInstant(), rs.getObject("report_id", UUID.class),
+                rs.getString("report_title"), rs.getBoolean("trial_ready"), rs.getObject("task_version_id", UUID.class));
     }
 
     @Override

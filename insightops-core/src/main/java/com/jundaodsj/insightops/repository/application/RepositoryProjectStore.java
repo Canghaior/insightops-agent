@@ -25,6 +25,8 @@ public interface RepositoryProjectStore {
     void recordRun(UUID projectId, UUID importId, UUID runId, UUID requestId, String requestHash);
 
     List<Task> history(ActorContext actor, UUID projectId, int offset, int limit);
+    List<Activity> activity(ActorContext actor, UUID projectId, ActivityView view, int offset, int limit);
+    Optional<Activity> activityEntry(ActorContext actor, UUID projectId, UUID entryId);
 
     Optional<BaselineLink> baseline(Project project);
 
@@ -42,4 +44,9 @@ public interface RepositoryProjectStore {
     record RunReceipt(UUID runId, String requestHash) {}
 
     record Task(UUID runId, String question, String status, int version, Instant createdAt) {}
+    enum ActivityView { HISTORY, REPORTS, TRIAL_REPORTS }
+    enum ActivityKind { QUESTION, UPGRADE, DECISION, TRIAL }
+    record Activity(UUID id, UUID runId, ActivityKind kind, String title, String status, Integer sourceVersion,
+                    String currentVersion, String targetVersion, Instant createdAt, UUID reportId, String reportTitle,
+                    boolean trialReady, UUID taskVersionId) {}
 }

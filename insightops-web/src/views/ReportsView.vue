@@ -18,6 +18,7 @@ import {
   type ReportEventType, type ResearchReport,
 } from '@/api/reports'
 
+const props = defineProps<{ projectReportId?: string }>()
 const reports = ref<ResearchReport[]>([])
 const channels = ref<DeliveryChannel[]>([])
 const deliveries = ref<DeliveryRecord[]>([])
@@ -27,6 +28,7 @@ const hasUpgradeRange = computed(() => !!(selectedReport.value?.research?.inputs
   && selectedReport.value.research.inputs.targetVersion))
 const buildRevision = ref(0)
 const route = useRoute(), router = useRouter()
+const requestedReportId = computed(() => props.projectReportId || route.query.reportId)
 const reviewCandidateId = computed(() => {
   const report = selectedReport.value
   return report?.reportType === 'RESEARCH' && report.research?.runId && report.research.inputs?.systemSnapshot?.id
@@ -64,17 +66,17 @@ function selectReport(report: ResearchReport) {
   void router.replace({ query: { ...route.query, reportId: report.id } })
 }
 async function restoreSelection() {
-  const id = route.query.reportId
+  const id = requestedReportId.value
   if (typeof id !== 'string' || !id) { selectedReport.value = null; return }
   const listed = reports.value.find(r => r.id === id)
   if (listed) { selectedReport.value = listed; return }
   selectedReport.value = null
   try {
     const item = await getReport(id)
-    if (route.query.reportId === id) selectedReport.value = item
-  } catch (e) { if (route.query.reportId === id) error.value = message(e) }
+    if (requestedReportId.value === id) selectedReport.value = item
+  } catch (e) { if (requestedReportId.value === id) error.value = message(e) }
 }
-watch(() => route.query.reportId, restoreSelection)
+watch(requestedReportId, restoreSelection)
 const selectedChannelId = ref('')
 const loading = ref(false)
 const saving = ref(false)
@@ -201,25 +203,32 @@ async function retry(item: DeliveryRecord) {
 }
 
 function time(value: string | null): string { return value ? new Date(value).toLocaleString() : '—' }
-onMounted(load)
+onMounted(() => props.projectReportId ? restoreSelection() : load())
 </script>
 
 <template>
   <section class="reports-page">
-    <div class="section-heading"><div><h2>报告与验证</h2><p>打开已关联业务系统的评估报告，可将一项建议交给执行者，导入构建证据，并交接实际结果。</p></div><button class="secondary-button" :disabled="loading" @click="load">刷新</button></div>
+    <div v-if="!projectReportId" class="section-heading"><div><h2>报告与验证</h2><p>打开已关联业务系统的评估报告，可将一项建议交给执行者，导入构建证据，并交接实际结果。</p></div><button class="secondary-button" :disabled="loading" @click="load">刷新</button></div>
     <p v-if="error" class="stream-error">{{ error }}</p><p v-if="notice" class="success-notice">{{ notice }}</p>
-    <details class="report-tools">
+    <details v-if="!projectReportId" class="report-tools">
       <summary>新建周期报告或管理 Webhook 渠道</summary>
       <div class="report-create-grid">
         <form class="panel report-builder" @submit.prevent="generate"><div><span class="eyebrow">生成专题报告</span><h3>选择周期和情报范围</h3></div><label>报告标题<input v-model="form.title" maxlength="200" /></label><div class="quality-form-grid"><label>开始日期<input v-model="form.periodStart" type="date" /></label><label>结束日期<input v-model="form.periodEnd" type="date" /></label><label>最多条目<input v-model.number="form.maxItems" type="number" min="1" max="100" /></label></div><fieldset><legend>项目</legend><label v-for="project in activeProjects" :key="project.id" class="check-label"><input v-model="form.projectIds" type="checkbox" :value="project.id" /> {{ project.name }}</label></fieldset><fieldset><legend>事件类型</legend><label class="check-label"><input v-model="form.eventTypes" type="checkbox" value="GITHUB_RELEASE" /> Release</label><label class="check-label"><input v-model="form.eventTypes" type="checkbox" value="GITHUB_ISSUE" /> Issue</label><label class="check-label"><input v-model="form.eventTypes" type="checkbox" value="GITHUB_PULL_REQUEST" /> Pull Request</label><label class="check-label"><input v-model="form.eventTypes" type="checkbox" value="GITHUB_SECURITY_ADVISORY" /> Security Advisory</label></fieldset><button class="send-button" :disabled="saving">生成不可变报告快照</button></form>
         <form class="panel report-builder" @submit.prevent="addChannel"><div><span class="eyebrow">站外交付</span><h3>Webhook 渠道</h3><p>仅接受公网 HTTPS 地址；完整地址使用 AES-GCM 加密，页面只显示掩码。</p></div><label>渠道名称<input v-model="channelName" maxlength="100" placeholder="例如：架构组机器人" /></label><label>Webhook 地址<input v-model="endpointUrl" type="url" maxlength="2048" placeholder="https://hooks.example.com/..." /></label><button class="send-button" :disabled="saving">添加渠道</button><div class="delivery-channels"><article v-for="channel in channels" :key="channel.id"><div><strong>{{ channel.name }}</strong><small>{{ channel.endpointMasked }}</small></div><i :class="channel.enabled ? 'status-succeeded' : ''">{{ channel.enabled ? '已启用' : '已停用' }}</i><button type="button" class="text-button" @click="toggleChannel(channel)">{{ channel.enabled ? '停用' : '启用' }}</button><button type="button" class="danger-link" @click="removeChannel(channel)">删除</button></article><p v-if="!channels.length" class="subtle">尚未配置站外渠道。</p></div></form>
       </div>
     </details>
-    <div class="report-workspace" :class="{ 'upgrade-selected': hasUpgradeRange }">
-      <div class="report-list"><h3 class="subsection-title">历史报告</h3><button v-for="report in reports" :key="report.id" :class="{active:selectedReport?.id===report.id}" @click="selectReport(report)"><span><b>{{ report.title }}</b><i>{{ report.reportType === 'RESEARCH' ? '研究快照' : `${report.highRiskCount} 高风险` }}</i></span><small><template v-if="report.research?.inputs?.systemSnapshot?.revision">档案修订 {{ report.research.inputs.systemSnapshot.revision }} · </template>{{ report.itemCount }} 条 · {{ time(report.createdAt) }}</small><EvidenceQualityPanel v-if="report.research?.evidenceQuality" :quality="report.research.evidenceQuality" compact /><small v-else-if="report.reportType === 'RESEARCH'">历史快照未记录资料完整性检查</small></button><div v-if="!reports.length" class="conversation-empty"><strong>尚无已保存报告</strong><p>在已完成的系统评估中点「保存为研究报告」，即可在此重新打开。</p></div></div><article v-if="selectedReport" class="panel report-detail">
+    <div class="report-workspace" :class="{ 'upgrade-selected': hasUpgradeRange, 'project-report': projectReportId }">
+      <div v-if="!projectReportId" class="report-list"><h3 class="subsection-title">历史报告</h3><button v-for="report in reports" :key="report.id" :class="{active:selectedReport?.id===report.id}" @click="selectReport(report)"><span><b>{{ report.title }}</b><i>{{ report.reportType === 'RESEARCH' ? '研究快照' : `${report.highRiskCount} 高风险` }}</i></span><small><template v-if="report.research?.inputs?.systemSnapshot?.revision">档案修订 {{ report.research.inputs.systemSnapshot.revision }} · </template>{{ report.itemCount }} 条 · {{ time(report.createdAt) }}</small><EvidenceQualityPanel v-if="report.research?.evidenceQuality" :quality="report.research.evidenceQuality" compact /><small v-else-if="report.reportType === 'RESEARCH'">历史快照未记录资料完整性检查</small></button><div v-if="!reports.length" class="conversation-empty"><strong>尚无已保存报告</strong><p>在已完成的系统评估中点「保存为研究报告」，即可在此重新打开。</p></div></div><article v-if="selectedReport" class="panel report-detail">
         <header><div><span class="eyebrow">{{ selectedReport.reportType === 'RESEARCH' ? '研究快照' : '情报汇总' }}</span><h3>{{ selectedReport.title }}</h3><p>{{ time(selectedReport.periodStart) }} — {{ time(selectedReport.periodEnd) }}</p></div><i class="status-pill">{{ selectedReport.itemCount }} 条</i></header>
         <UpgradeReportOverview v-if="hasUpgradeRange" :report="selectedReport" :review-access="reviewAccess" :revision="buildRevision" />
-        <div class="quality-actions"><button class="secondary-button" :disabled="saving" @click="download(selectedReport,'md')">下载 Markdown</button><button class="secondary-button" :disabled="saving" @click="download(selectedReport,'pdf')">下载 PDF</button><select v-model="selectedChannelId"><option value="">选择 Webhook</option><option v-for="channel in enabledChannels" :key="channel.id" :value="channel.id">{{ channel.name }}</option></select><button class="send-button" :disabled="saving || !selectedChannelId" @click="deliver(selectedReport)">加入投递队列</button></div>
+        <div class="quality-actions">
+          <button class="secondary-button" :disabled="saving" @click="download(selectedReport,'md')">下载 Markdown</button>
+          <button class="secondary-button" :disabled="saving" @click="download(selectedReport,'pdf')">下载 PDF</button>
+          <template v-if="!projectReportId">
+            <select v-model="selectedChannelId"><option value="">选择 Webhook</option><option v-for="channel in enabledChannels" :key="channel.id" :value="channel.id">{{ channel.name }}</option></select>
+            <button class="send-button" :disabled="saving || !selectedChannelId" @click="deliver(selectedReport)">加入投递队列</button>
+          </template>
+        </div>
         <EvidenceQualityPanel v-if="selectedReport.research?.evidenceQuality" :quality="selectedReport.research.evidenceQuality">
           <template #validation v-if="reviewAccess === 'open'">
             <p v-if="verificationSummary">{{ verificationSummary }}</p>
@@ -237,13 +246,17 @@ onMounted(load)
         />
         <p v-if="selectedReport.reportType === 'RESEARCH' && !selectedReport.research?.inputs?.engineeringBaseline">本次评估未关联工程基线。</p>
         <details open><summary>报告预览</summary><MarkdownContent :content="selectedReport.markdown" :sources="reportSources" /></details>
-      </article><div v-else class="conversation-empty"><strong>从历史报告中选择一份报告</strong></div>
+      </article>
+      <div v-else-if="!projectReportId" class="conversation-empty"><strong>从历史报告中选择一份报告</strong></div>
+      <p v-else-if="!error" role="status">正在打开项目报告…</p>
+      <button v-else type="button" class="secondary-button" @click="error = ''; restoreSelection()">重新读取报告</button>
     </div>
-    <section class="delivery-audit"><h3 class="subsection-title">投递审计</h3><div class="panel delivery-table"><article v-for="item in deliveries" :key="item.id"><div><strong>{{ item.reportTitle }}</strong><small>{{ item.channelName }} · {{ item.endpointMasked }}</small></div><i class="status-pill" :class="item.status==='SUCCEEDED'?'status-succeeded':''">{{ item.status }}</i><span>尝试 {{ item.attempts }}/{{ item.maxAttempts }}</span><span>HTTP {{ item.responseCode || '—' }} · {{ item.durationMs ?? '—' }} ms</span><p v-if="item.lastError">{{ item.lastError }}</p><button v-if="item.status==='FAILED'" class="secondary-button" :disabled="saving" @click="retry(item)">重试</button></article><p v-if="!deliveries.length" class="subtle">暂无投递记录。</p></div></section>
+    <section v-if="!projectReportId" class="delivery-audit"><h3 class="subsection-title">投递审计</h3><div class="panel delivery-table"><article v-for="item in deliveries" :key="item.id"><div><strong>{{ item.reportTitle }}</strong><small>{{ item.channelName }} · {{ item.endpointMasked }}</small></div><i class="status-pill" :class="item.status==='SUCCEEDED'?'status-succeeded':''">{{ item.status }}</i><span>尝试 {{ item.attempts }}/{{ item.maxAttempts }}</span><span>HTTP {{ item.responseCode || '—' }} · {{ item.durationMs ?? '—' }} ms</span><p v-if="item.lastError">{{ item.lastError }}</p><button v-if="item.status==='FAILED'" class="secondary-button" :disabled="saving" @click="retry(item)">重试</button></article><p v-if="!deliveries.length" class="subtle">暂无投递记录。</p></div></section>
   </section>
 </template>
 
 <style scoped>
+.report-workspace.project-report { display: block; }
 .report-tools { margin-bottom: 1rem }
 .report-tools > summary { cursor: pointer; color: var(--accent); padding: .5rem 0 }
 @media (max-width: 960px) {

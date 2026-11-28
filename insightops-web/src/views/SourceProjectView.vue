@@ -244,7 +244,7 @@ onUnmounted(() => { loadSequence++; entrySequence++; pending = undefined })
 </template>
 
 <style scoped>
-.source-workspace { display: grid; gap: 16px; }
+.source-workspace { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .workspace-heading { margin: 0; gap: 14px; }
 .workspace-tabs { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; border-bottom: 1px solid var(--line); }
 .workspace-tabs a { color: var(--muted); text-decoration: none; padding: 11px 13px; border-bottom: 2px solid transparent; margin-bottom: -1px; }

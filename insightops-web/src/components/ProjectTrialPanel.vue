@@ -25,6 +25,7 @@ const parentReport = computed(() => projectLocation(props.projectId, 'reports', 
 const splitPaths = (value: string) => [...new Set(value.split(/\r?\n/).map(path => path.trim()).filter(Boolean))]
 const savedScopePaths = computed(() => selected.value?.fields.originDetail === projectOrigin
   ? splitPaths(selected.value.fields.inScope) : undefined)
+const taskLabel = (question: string) => question.length > 86 ? question.slice(0, 85) + '…' : question
 let disposed = false
 
 async function load() {
@@ -102,11 +103,15 @@ onUnmounted(() => { disposed = true })
       <div v-if="versions.length && !creating" class="trial-actions">
         <label>试改任务
           <select v-model="selectedId">
-            <option v-for="task in versions" :key="task.id" :value="task.id">{{ task.fields.question }} · 第 {{ task.version }} 版</option>
+            <option v-for="task in versions" :key="task.id" :value="task.id">{{ taskLabel(task.fields.question) }} · 第 {{ task.version }} 版</option>
           </select>
         </label>
         <button type="button" class="secondary-button" @click="creating = true">新建试改任务</button>
       </div>
+      <details v-if="selected && !creating && selected.fields.question.length > 86" class="trial-goal">
+        <summary>查看完整试改目标</summary>
+        <p>{{ selected.fields.question }}</p>
+      </details>
       <form v-if="creating" class="trial-form" @submit.prevent="createTask">
         <fieldset :disabled="busy || unconfirmed">
           <label>试改目标<textarea v-model="question" rows="3" maxlength="1000" required /></label>
@@ -135,14 +140,18 @@ onUnmounted(() => { disposed = true })
 </template>
 
 <style scoped>
-.project-trial, .trial-form { display: grid; gap: 16px; }
-.project-trial { padding: 22px; }
+.project-trial, .trial-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.project-trial { padding: 22px; min-width: 0; }
 .project-trial header, .trial-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .project-trial h3, .project-trial p { margin: 0; }
+.project-trial header > div { min-width: 0; overflow-wrap: anywhere; }
 .project-trial header p { margin-top: 6px; }
-.project-trial label, .trial-form fieldset { display: grid; gap: 8px; min-width: 0; }
+.project-trial label, .trial-form fieldset { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; }
 .trial-form fieldset { border: 0; padding: 0; margin: 0; gap: 14px; }
-.trial-actions label { flex: 1 1 240px; }
-.project-trial :is(select, textarea) { color: inherit; background: var(--panel-soft); border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; }
+.trial-actions label { flex: 1 1 240px; max-width: 56rem; }
+.project-trial :is(select, textarea) { width: 100%; min-width: 0; color: inherit; background: var(--panel-soft); border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; }
+.trial-goal { color: var(--muted); overflow-wrap: anywhere; }
+.trial-goal summary { cursor: pointer; }
+.trial-goal p { margin-top: 8px; white-space: pre-wrap; }
 .trial-form textarea { resize: vertical; }
 </style>

@@ -49,9 +49,9 @@ async function load() {
 }
 
 function allowedPath(path: string) {
-  return path === 'pom.xml' || path === 'README.md' ||
-    (/^src\/(main|test)\//.test(path) && !path.includes('\\') && !path.includes('//') &&
-      !path.split('/').some(segment => segment === '.' || segment === '..'))
+  const parts = path.replace(/\/$/, '').split('/')
+  return parts.every(part => /^[\p{L}\p{N}_][\p{L}\p{N} _.()@+-]{0,119}$/u.test(part)
+    && !part.endsWith('.') && !part.endsWith(' '))
 }
 
 async function createTask() {
@@ -64,16 +64,16 @@ async function createTask() {
     return
   }
   if (!paths.length || paths.length > 16 || paths.some(path => !allowedPath(path))) {
-    error.value = '请填写 1 至 16 个仓库相对路径，可选 src/main、src/test 下的文件或目录、pom.xml 或 README.md。'
+    error.value = '请填写 1 至 16 个仓库相对路径。目录以 / 结尾。'
     return
   }
   const fields = {
     ...taskDraft(), origin: 'HUMAN_OR_TOOL' as const, originDetail: projectOrigin, excerpt,
     readiness: 'READY' as const, question: question.value.trim(), inScope: paths.join('\n'), completion: completion.value.trim(),
-    deliverable: '提供独立副本的实际代码补丁和 Maven 测试结果。',
+    deliverable: '提供独立副本的实际代码补丁和测试结果。',
     outOfScope: '保持所列路径以外的文件和登记仓库原提交。',
     method: '先运行原版本测试，再试改并使用同一构建方案验证候选。',
-    environment: '本机登记的 Maven Git 仓库，以本报告冻结的工程基线为依据。',
+    environment: '本机登记的 Git 仓库。试改时使用所选提交与工具链。',
     stopConditions: '若原始构建受阻或所列路径不足，保留已取得的证据并说明原因。',
   }
   const task = await submit(JSON.stringify(fields), null, requestId => saveTask(source.id, requestId, null, fields), () => undefined)
@@ -120,7 +120,7 @@ onUnmounted(() => { disposed = true })
           <label>允许改动的路径
             <textarea v-model="scope" rows="2" maxlength="2000" required placeholder="每行一个仓库相对路径，目录以 / 结尾" />
           </label>
-          <label>验收条件<textarea v-model="completion" rows="2" maxlength="2000" required placeholder="例如：Maven 测试通过，并提供这次配置修改的补丁" /></label>
+          <label>验收条件<textarea v-model="completion" rows="2" maxlength="2000" required placeholder="例如，原有测试和新增用例通过，并提供补丁" /></label>
         </fieldset>
         <p v-if="error" class="stream-error" role="alert">{{ error }}</p>
         <div class="trial-actions">
@@ -131,13 +131,12 @@ onUnmounted(() => { disposed = true })
         </div>
       </form>
       <LocalExecutionPanel
-        v-else-if="selected?.engineeringBaselineId" :key="selected.id" :report-id="report.id"
+        v-else-if="selected" :key="selected.id" :report-id="report.id"
         :task-version-id="selected.id" :frozen-task="selected.fields" :scope-paths="savedScopePaths"
         :initial-run-id="entry.kind === 'TRIAL' && entry.taskVersionId === selected.id ? entry.id : undefined"
         :report-location="parentReport"
         @started="router.replace(projectLocation(projectId, 'trial', $event))"
       />
-      <p v-else class="subtle">这项任务缺少冻结的工程基线，请在带基线的报告中建立任务。</p>
     </template>
   </section>
 </template>

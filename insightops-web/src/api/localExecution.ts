@@ -3,6 +3,8 @@ import { apiClient } from './client'
 export type LocalRunStatus = 'QUEUED' | 'ANALYZING' | 'BASELINE' | 'EDITING' | 'TESTING' |
   'SUCCEEDED' | 'FAILED' | 'BLOCKED' | 'CANCELLED' | 'INTERRUPTED'
 
+export type LocalToolchain = 'MAVEN' | 'PYTEST' | 'CMAKE'
+
 export interface LocalExecutionInput {
   requestId: string
   workspace: string
@@ -10,13 +12,14 @@ export interface LocalExecutionInput {
   modelChoice: string
   instruction: string
   writeScopes: string[]
-  buildPlan?: { mode: 'ALL_TESTS' | 'SELECTED_CLASSES'; testClasses: string[] }
+  buildPlan?: { mode: 'ALL_TESTS' | 'SELECTED_CLASSES'; testClasses: string[]; toolchain?: LocalToolchain }
 }
 
 export interface LocalRun {
   id: string
   taskVersionId: string
-  baselineVersion: number
+  baselineVersion: number | null
+  toolchainSnapshot?: { manifestPath: string; manifestSha256: string; imageId: string }
   input: LocalExecutionInput & { continuation?: { runId: string; patchSha256: string; round: number } }
   status: LocalRunStatus
   createdAt: string
@@ -39,7 +42,7 @@ export interface LocalRunEvent {
 export interface LocalOverview {
   enabled: boolean
   taskReady: boolean
-  workspaces: { id: string; revision: string }[]
+  workspaces: { id: string; revision: string; toolchains?: LocalToolchain[] }[]
   models: { id: string; label: string; provider: string }[]
   runs: LocalRun[]
 }

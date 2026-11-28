@@ -28,7 +28,7 @@ public class JdbcRepositoryProjectStore implements RepositoryProjectStore {
             with project_runs as (
                 select r.id as run_id, 'QUESTION' as kind, left(r.question,240) as title, r.status,
                     i.project_version as source_version, null::text as current_version, null::text as target_version,
-                    r.created_at, false as has_baseline
+                    r.created_at, false as can_verify
                 from repository_project_run t
                 join repository_import i on i.id=t.import_id and i.project_id=t.project_id
                 join agent_run r on r.id=t.run_id
@@ -39,8 +39,10 @@ public class JdbcRepositoryProjectStore implements RepositoryProjectStore {
                     left(coalesce(w.input_snapshot->>'decisionQuestion',w.input_snapshot->>'projectName',r.question),240), r.status,
                     source.project_version, w.input_snapshot->>'currentVersion', w.input_snapshot->>'targetVersion',
                     r.created_at, w.input_snapshot #>> '{engineeringBaseline,baseline,id}' is not null
+                        or w.input_snapshot->>'assessmentType'='SYSTEM_DECISION' and p.decision_system_id=w.business_system_id
                 from agent_workflow_run w
                 join agent_run r on r.id=w.run_id and r.workspace_id=w.workspace_id and r.owner_user_id=w.owner_user_id
+                join repository_project p on p.id=:project and p.workspace_id=:workspace and p.owner_user_id=:owner
                 left join lateral (
                     select i.project_version from repository_project_baseline b
                     join repository_import i on i.id=b.import_id and i.project_id=b.project_id
@@ -49,13 +51,14 @@ public class JdbcRepositoryProjectStore implements RepositoryProjectStore {
                     order by b.captured_at desc limit 1
                 ) source on true
                 where w.workspace_id=:workspace and w.owner_user_id=:owner
-                    and exists (select 1 from repository_project_baseline b where b.project_id=:project
-                        and b.system_id=w.business_system_id)
+                    and (p.decision_system_id=w.business_system_id
+                        or exists (select 1 from repository_project_baseline b where b.project_id=:project
+                            and b.system_id=w.business_system_id))
                     and not exists (select 1 from repository_project_run t where t.project_id=:project and t.run_id=r.id)
             ), research as (
                 select p.run_id as id, p.run_id, p.kind, p.title, p.status, p.source_version,
                     p.current_version, p.target_version, p.created_at, r.id as report_id, r.title as report_title,
-                    r.id is not null and p.has_baseline as trial_ready, null::uuid as task_version_id
+                    r.id is not null and coalesce(p.can_verify,false) as trial_ready, null::uuid as task_version_id
                 from project_runs p left join research_report r on r.source_run_id=p.run_id
                     and r.workspace_id=:workspace and r.user_id=:owner
             ), activity as (
@@ -207,6 +210,22 @@ public class JdbcRepositoryProjectStore implements RepositoryProjectStore {
                 """).param("project", project.id()).param("import", project.importId())
                 .param("system", link.systemId()).param("baseline", link.baselineId())
                 .param("captured", java.sql.Timestamp.from(link.capturedAt())).update();
+    }
+
+    @Override
+    public Optional<UUID> decisionSystem(ActorContext actor, UUID projectId) {
+        return scoped("""
+                select decision_system_id from repository_project
+                where id=:project and workspace_id=:workspace and owner_user_id=:owner and decision_system_id is not null
+                """, actor).param("project", projectId).query(UUID.class).optional();
+    }
+
+    @Override
+    public void linkDecisionSystem(ActorContext actor, UUID projectId, UUID systemId) {
+        scoped("""
+                update repository_project set decision_system_id=:system
+                where id=:project and workspace_id=:workspace and owner_user_id=:owner
+                """, actor).param("project", projectId).param("system", systemId).update();
     }
 
     private static BaselineLink readBaseline(ResultSet rs, int row) throws SQLException {

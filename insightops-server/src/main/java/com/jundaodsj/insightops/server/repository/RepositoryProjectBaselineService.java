@@ -51,10 +51,8 @@ public class RepositoryProjectBaselineService {
                 "evidence/dependency-tree.txt", bytes(request.dependencyTree()),
                 "evidence/maven-version.txt", bytes(request.mavenVersion()),
                 "evidence/application.log", bytes(request.runtimeEvidence()));
-        UUID systemId = projects.latestBaseline(id).map(BaselineLink::systemId).orElseGet(() -> systems.create(actor,
-                new BusinessSystemService.Draft(new Background(project.name().substring(0, Math.min(120, project.name().length())),
-                        "使用已保存源码和实测运行资料进行版本升级评估。",
-                        "", "", "", "使用隔离环境核对构建结果和关键业务流程。"), List.of(), null)).id());
+        UUID systemId = projects.latestBaseline(id).map(BaselineLink::systemId)
+                .or(() -> projects.decisionSystem(actor, id)).orElseGet(() -> createSystem(actor, project));
         String label = project.name().substring(0, Math.min(115, project.name().length()))
                 + " · 源码 v" + project.version() + " · 运行基线";
         byte[] packed = baselines.packageModule(actor, systemId, label,
@@ -66,6 +64,24 @@ public class RepositoryProjectBaselineService {
         BaselineLink link = new BaselineLink(systemId, saved.id(), saved.savedAt());
         projects.linkBaseline(project, link);
         return link;
+    }
+
+    @Transactional
+    public UUID decisionSystem(ActorContext actor, UUID id) {
+        if (!projects.lock(actor, id)) throw missing();
+        var project = projects.find(actor, id).orElseThrow(RepositoryProjectBaselineService::missing);
+        return projects.decisionSystem(actor, id).orElseGet(() -> {
+            UUID systemId = projects.latestBaseline(id).map(BaselineLink::systemId).orElseGet(() -> createSystem(actor, project));
+            projects.linkDecisionSystem(actor, id, systemId);
+            return systemId;
+        });
+    }
+
+    private UUID createSystem(ActorContext actor, RepositoryProjectStore.Project project) {
+        return systems.create(actor, new BusinessSystemService.Draft(
+                new Background(project.name().substring(0, Math.min(120, project.name().length())),
+                        "使用项目材料评估升级或业务改造。", "", "", "",
+                        "在隔离环境核对构建结果和关键流程。"), List.of(), null)).id();
     }
 
     private static byte[] bytes(String value) {

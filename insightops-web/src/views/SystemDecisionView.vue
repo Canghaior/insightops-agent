@@ -11,9 +11,11 @@ import { getWorkflowRun } from '@/api/workflowRuns'
 import { assessmentTypeOf, decisionFormOf } from '@/utils/assessmentTypes'
 import { systemSnapshotOf, selectedMaterialNames } from '@/utils/upgradeProfiles'
 import SystemBackground from '@/components/SystemBackground.vue'
+import { projectLocation } from '@/utils/projectWorkspace'
 
 const route = useRoute(), router = useRouter()
 const id = String(route.params.id)
+const sourceProject = computed(() => typeof route.query.sourceProject === 'string' ? route.query.sourceProject : '')
 const selectedBaseline = ref(''), baselineReady = ref(true), previousBaseline = ref<EngineeringBaseline | null>(null)
 const modelChoice = ref('')
 const system = ref<BusinessSystem | null>(null)
@@ -124,7 +126,8 @@ async function launch() {
 
 <template>
   <section class="decision-page">
-    <RouterLink class="back" :to="{ name: 'business-system', params: { id } }">← 返回系统档案</RouterLink>
+    <RouterLink v-if="sourceProject" class="back" :to="projectLocation(sourceProject, 'trial')">← 返回项目试改</RouterLink>
+    <RouterLink v-else class="back" :to="{ name: 'business-system', params: { id } }">← 返回系统档案</RouterLink>
     <h2>系统决策评估</h2>
     <p>围绕一个业务问题比较可行方案，明确证据缺口和下一步验证。目标版本可以尚未确定。</p>
     <p v-if="loading" role="status">正在读取评估输入…</p>

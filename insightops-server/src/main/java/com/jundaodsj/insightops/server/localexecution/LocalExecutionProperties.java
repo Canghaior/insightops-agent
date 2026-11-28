@@ -14,12 +14,17 @@ public record LocalExecutionProperties(
         String mavenImage,
         Duration buildTimeout,
         UUID legacyWorkspaceId,
-        Long modelTokenLimit) {
+        Long modelTokenLimit,
+        String toolchainImage) {
 
     public LocalExecutionProperties {
         mavenImage = mavenImage == null ? "maven:3.9.11-eclipse-temurin-21" : mavenImage;
         if (!mavenImage.matches("[A-Za-z0-9_./:@-]{1,240}") || mavenImage.startsWith("-")) {
             throw new IllegalArgumentException("本地执行的 Maven 镜像名称无效。");
+        }
+        toolchainImage = toolchainImage == null ? "" : toolchainImage.strip();
+        if (!toolchainImage.isEmpty() && (!toolchainImage.matches("[A-Za-z0-9_./:@-]{1,240}") || toolchainImage.startsWith("-"))) {
+            throw new IllegalArgumentException("本地 Python 和 C/C++ 验证镜像名称无效。");
         }
         buildTimeout = buildTimeout == null ? Duration.ofMinutes(3) : buildTimeout;
         if (buildTimeout.compareTo(Duration.ofSeconds(5)) < 0 || buildTimeout.compareTo(Duration.ofMinutes(15)) > 0) {

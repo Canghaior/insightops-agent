@@ -6,6 +6,8 @@ import com.jundaodsj.insightops.report.application.BuildEvidence;
 import com.jundaodsj.insightops.report.application.BuildEvidence.Batch;
 import com.jundaodsj.insightops.report.application.BuildEvidence.Counts;
 import com.jundaodsj.insightops.report.application.BuildEvidence.Role;
+import com.jundaodsj.insightops.report.application.BuildEvidence.Status;
+import com.jundaodsj.insightops.report.application.BuildEvidence.TestCase;
 import com.jundaodsj.insightops.report.application.BuildEvidenceComparison;
 import com.jundaodsj.insightops.report.application.ReportReviewStore.Execution;
 import com.jundaodsj.insightops.report.application.ReportReviewStore.Impact;
@@ -23,13 +25,17 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 final class LocalBuildEvidence {
     static final String EXECUTOR = "InsightOps 本地执行器";
 
-    record Observed(LocalMavenBuild.Build build, Batch parsed, String issue, String declaration,
+    record Observed(LocalBuildRunner.Build build, Batch parsed, List<TestCase> junit, String issue, String declaration,
                     Map<String, List<MultipartFile>> parts) {
-        Counts counts() { return parsed == null ? null : parsed.summary().counts(); }
+        Counts counts() {
+            if (parsed != null) return parsed.summary().counts();
+            return junit == null ? null : Counts.from(junit);
+        }
         int ran() { return counts() == null ? 0 : counts().total() - counts().skipped(); }
         boolean passed() {
             return build.execution().ok() && issue.isEmpty() && ran() > 0 &&
@@ -39,6 +45,8 @@ final class LocalBuildEvidence {
         Map<String, Object> observation() {
             var facts = new LinkedHashMap<String, Object>();
             facts.put("build", build.label());
+            facts.put("toolchain", build.toolchain());
+            facts.put("imageId", build.imageId());
             facts.put("startedAt", build.execution().startedAt());
             facts.put("endedAt", build.execution().endedAt());
             facts.put("exitCode", build.execution().exitCode());
@@ -64,8 +72,9 @@ final class LocalBuildEvidence {
         this.json = json;
     }
 
-    Observed inspect(ActorContext actor, UUID report, LocalMavenBuild.Build build, Role role, String revision) throws IOException {
+    Observed inspect(ActorContext actor, UUID report, LocalBuildRunner.Build build, Role role, String revision) throws IOException {
         if (!build.collectionNote().isEmpty()) return unavailable(build, build.collectionNote());
+        if (build.toolchain() != LocalToolchain.MAVEN) return inspectJUnit(build);
         if (build.xml().isEmpty()) return unavailable(build, "本次未取得可解析的 Surefire XML。");
         var parts = new HashMap<String, List<MultipartFile>>();
         parts.put("xmlFiles", build.xml().stream().<MultipartFile>map(Original::new).toList());
@@ -79,21 +88,61 @@ final class LocalBuildEvidence {
                 "Git 基线 " + revision + (build.patchSha256().isEmpty() ? "" : " · 补丁 SHA-256 " + build.patchSha256())));
         try {
             var parsed = builds.inspectBatch(actor, report, declaration, parts);
-            return new Observed(build, parsed, "", declaration, Map.copyOf(parts));
+            return new Observed(build, parsed, null, "", declaration, Map.copyOf(parts));
         } catch (IllegalArgumentException e) {
             return unavailable(build, "产品未能解析本次原件。" + e.getMessage());
         }
     }
 
-    private static Observed unavailable(LocalMavenBuild.Build build, String reason) {
-        return new Observed(build, null, reason, "", Map.of());
+    private static Observed inspectJUnit(LocalBuildRunner.Build build) {
+        if (build.xml().isEmpty()) return unavailable(build, "本次没有取得可解析的 JUnit XML。");
+        try {
+            var cases = LocalTestXml.read(build.xml().getFirst());
+            String issue = cases.stream().anyMatch(test -> test.status() != Status.SKIPPED)
+                    ? "" : "没有实际执行的测试用例。";
+            Integer exit = build.execution().exitCode();
+            if (build.toolchain() == LocalToolchain.PYTEST && exit != null && exit >= 2 && exit <= 4) {
+                issue = "pytest 未能完成测试，请查看日志并核对收集配置和依赖。";
+            }
+            if (build.toolchain() == LocalToolchain.CMAKE && exit != null && exit != 0 &&
+                    build.execution().text().lines().map(String::strip).anyMatch(line ->
+                            line.equals("Process not started") || line.startsWith("Unable to find executable:"))) {
+                issue = "CTest 未能启动部分测试程序，请核对构建和用例命令。";
+            }
+            return new Observed(build, null, cases, issue, "", Map.of());
+        } catch (IOException e) {
+            return unavailable(build, e.getMessage());
+        }
+    }
+
+    private static Observed unavailable(LocalBuildRunner.Build build, String reason) {
+        return new Observed(build, null, null, reason, "", Map.of());
     }
 
     static boolean preservesBaseline(Observed baseline, Observed candidate) {
+        if (baseline.build().toolchain() != LocalToolchain.MAVEN) {
+            if (baseline.junit() == null || candidate.junit() == null ||
+                    !baseline.build().imageId().equals(candidate.build().imageId())) return false;
+            var after = junitGroups(candidate);
+            return junitGroups(baseline).entrySet().stream().allMatch(entry -> {
+                var before = entry.getValue();
+                var next = after.getOrDefault(entry.getKey(), new Counts(0, 0, 0, 0));
+                return next.total() - next.skipped() >= before.total() - before.skipped();
+            });
+        }
         if (candidate.parsed() == null || baseline.parsed() == null) return false;
         return BuildEvidenceComparison.compare(baseline.parsed(), candidate.parsed()).groups().stream().allMatch(group ->
                 group.candidateCounts().total() - group.candidateCounts().skipped()
                         >= group.baselineCounts().total() - group.baselineCounts().skipped());
+    }
+
+    record TestIdentity(String suite, String className, String name) {}
+
+    static Map<TestIdentity, Counts> junitGroups(Observed observed) {
+        if (observed.junit() == null) return Map.of();
+        return observed.junit().stream().collect(Collectors.groupingBy(
+                test -> new TestIdentity(test.suite(), test.className(), test.name()), LinkedHashMap::new,
+                Collectors.collectingAndThen(Collectors.toList(), Counts::from)));
     }
 
     UUID record(ActorContext actor, LocalRunStore.Run run, Observed baseline, Observed candidate, byte[] patch,
@@ -103,12 +152,14 @@ final class LocalBuildEvidence {
         UUID baselineId = paired ? importBatch(actor, run.reportId(), baseline) : null;
         UUID candidateId = paired ? importBatch(actor, run.reportId(), candidate) : null;
         String patchHash = LocalWorkspaces.sha(patch);
+        String toolchain = candidate.build().toolchain().label();
+        String testScope = candidate.build().toolchain() == LocalToolchain.MAVEN ? "Maven test" : toolchain;
         var fields = new EngineeringTaskService.ResultCommand(run.id(), null, Execution.EXECUTED,
                 passed && detectedChange ? Impact.SUPPORTS : Impact.INCONCLUSIVE,
-                "InsightOps 从冻结的 Git 提交创建独立副本，使用 " + model + " 调用工具试改。基线和候选在相同隔离环境运行 Maven test。",
-                "本机 Maven 容器 " + candidate.build().imageId() + "，独立源码快照，网络关闭。",
+                "InsightOps 从冻结的 Git 提交创建独立副本，使用 " + model + " 调用工具试改。基线和候选在隔离环境运行 " + testScope + "。",
+                "本机 " + toolchain + " 容器 " + candidate.build().imageId() + "，独立源码快照，网络关闭。",
                 note + " 运行 ID " + run.id() + "，基线 " + describe(baseline) + "，候选 " + describe(candidate) + "。",
-                "只覆盖该仓库由 Maven test 产生的结果，未包含部署、性能和外部服务验收。工程执行记录可从本地运行下载。",
+                "覆盖该仓库由 " + testScope + " 产生的结果。部署、性能和外部服务验收需单独执行。测试 XML 和运行日志可从本地运行下载。",
                 "", EXECUTOR, candidate.build().execution().endedAt(), run.input().sourceRevision(),
                 "工作副本补丁 SHA-256 " + patchHash, passed ? "" : "核对候选日志和未通过条件。", List.of(),
                 baselineId, candidateId, false);

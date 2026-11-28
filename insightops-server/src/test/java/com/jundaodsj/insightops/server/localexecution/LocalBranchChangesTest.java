@@ -49,7 +49,7 @@ class LocalBranchChangesTest {
         Files.writeString(repository.resolve("personal.txt"), "Unsaved work\n");
 
         var workspaces = new LocalWorkspaces(new LocalExecutionProperties(catalog, temporary.resolve("data"),
-                Files.createDirectory(temporary.resolve("maven-cache")), null, null, owner, null));
+                Files.createDirectory(temporary.resolve("maven-cache")), null, null, owner, null, null));
         var json = new ObjectMapper().findAndRegisterModules().disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
         var archive = new LocalRunArchive(workspaces.data(), json);
         var trial = archive.create(id);
@@ -61,7 +61,7 @@ class LocalBranchChangesTest {
         var start = new LocalRunStore.Command(UUID.randomUUID(), "receipt", original, "gpt-6.2-astra",
                 "Adjust the receipt", List.of("src/main/"), null, null);
         var run = new Run(id, UUID.randomUUID(), UUID.randomUUID(), owner, owner, UUID.randomUUID(), 1, "0".repeat(64),
-                start, LocalRunStore.Status.SUCCEEDED, Instant.now(), Instant.now(), Instant.now(), false, "", UUID.randomUUID(), sha);
+                null, start, LocalRunStore.Status.SUCCEEDED, Instant.now(), Instant.now(), Instant.now(), false, "", UUID.randomUUID(), sha);
         var store = mock(LocalRunStore.class);
         var events = new ArrayList<Event>();
         var missingFinish = new AtomicBoolean(true);

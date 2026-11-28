@@ -73,13 +73,35 @@ record LocalRegressionComparison(int baselineExecuted, int baselinePassingOnCand
                 List.copyOf(rows), List.copyOf(files), unobserved, issue);
     }
 
+    static LocalRegressionComparison compareJUnit(LocalBuildEvidence.Observed baseline, LocalBuildEvidence.Observed candidate) {
+        if (baseline.junit() == null || candidate.junit() == null) {
+            return new LocalRegressionComparison(baseline.ran(), 0, 0, 0, List.of(), List.of(), List.of(),
+                    "基线或候选缺少可比较的 JUnit XML。");
+        }
+        var after = LocalBuildEvidence.junitGroups(candidate);
+        List<Case> changed = new ArrayList<>();
+        int kept = 0;
+        for (var entry : LocalBuildEvidence.junitGroups(baseline).entrySet()) {
+            var prior = entry.getValue();
+            var next = after.get(entry.getKey());
+            if (next == null || next.passed() != next.total()) continue;
+            kept += Math.min(prior.total() - prior.skipped(), next.passed());
+            if (prior.total() == 1 && prior.failures() == 1 && next.total() == 1) {
+                var identity = entry.getKey();
+                changed.add(new Case(identity.suite(), identity.className(), identity.name(), "FAILURE_TO_PASS", ""));
+            }
+        }
+        return new LocalRegressionComparison(baseline.ran(), kept, changed.size(), 0,
+                List.copyOf(changed), List.of(), List.of(), "依据同一镜像下两次 JUnit XML 中的既有用例对照。");
+    }
+
     private static String classFromPath(String path) {
         return path.substring("src/test/java/".length(), path.length() - ".java".length()).replace('/', '.');
     }
 
     String summary() {
         return "基线实际执行 " + baselineExecuted + " 项，候选可确认原回归通过 " + baselinePassingOnCandidate
-                + " 项；新增用例观察到旧实现断言失败、候选通过 " + failedThenPassed + " 项，另有 "
+                + " 项。观察到旧实现断言失败、候选通过 " + failedThenPassed + " 项，另有 "
                 + undistinguished + " 组无法区分。" + (unobservedTestSources.isEmpty() ? "" :
                 "另有 " + unobservedTestSources.size() + " 个新增 Java 测试目录源文件未在 XML 定位到。") + limitation;
     }

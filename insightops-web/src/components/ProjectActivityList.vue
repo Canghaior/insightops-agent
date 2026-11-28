@@ -13,7 +13,7 @@ const heading = computed(() => props.view === 'HISTORY' ? '运行历史'
   : props.view === 'REPORTS' ? '项目报告' : '选择试改依据')
 const empty = computed(() => props.view === 'HISTORY' ? '这个项目还没有运行记录。'
   : props.view === 'REPORTS' ? '完成问答或评估后，可将结果保存到项目报告。'
-    : '先完成一项带工程基线的升级评估并保存报告，即可在这里发起试改。')
+    : '完成并保存项目决策评估或符合条件的升级评估后，可在这里发起试改。')
 
 async function load(target: number) {
   const request = ++sequence

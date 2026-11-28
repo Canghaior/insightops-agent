@@ -24,7 +24,8 @@ final class LocalRepositoryFiles {
     private static final int MAX_EXCERPT = 10_000;
     private static final int MAX_MATCHES = 24;
     private static final Set<String> TEXT_SUFFIXES = Set.of("java", "xml", "properties", "yml", "yaml", "json",
-            "md", "txt", "sql", "html", "css", "js", "ts", "adoc", "csv");
+            "md", "txt", "sql", "html", "css", "js", "ts", "adoc", "csv", "py", "pyi", "toml", "ini", "cfg",
+            "c", "h", "cpp", "hpp", "cc", "hh", "cxx", "hxx", "cmake");
     private static final Set<String> PRIVATE_SEGMENTS = Set.of("credentials", "secrets", "id_rsa", "id_ed25519");
 
     record Listing(List<String> paths, boolean truncated, Integer nextPage) {}
@@ -42,16 +43,26 @@ final class LocalRepositoryFiles {
 
     private final Path root;
     private final List<String> scopes;
+    private final LocalToolchain toolchain;
     private final Set<Path> createdTestFiles = new HashSet<>();
 
     LocalRepositoryFiles(Path root, List<String> scopes) {
+        this(root, scopes, LocalToolchain.MAVEN);
+    }
+
+    LocalRepositoryFiles(Path root, List<String> scopes, LocalToolchain toolchain) {
         this.root = root;
         this.scopes = scopes;
+        this.toolchain = toolchain;
     }
 
     Path root() { return root; }
 
     static List<String> writeScopes(List<String> raw) {
+        return writeScopes(raw, LocalToolchain.MAVEN);
+    }
+
+    static List<String> writeScopes(List<String> raw, LocalToolchain toolchain) {
         if (raw == null || raw.isEmpty() || raw.size() > 16) {
             throw new IllegalArgumentException("请选择 1 至 16 个允许写入的源文件或目录。");
         }
@@ -61,7 +72,7 @@ final class LocalRepositoryFiles {
             boolean directory = value.endsWith("/");
             String name = relative(directory ? value.substring(0, value.length() - 1) : value, false);
             String path = directory ? name + "/" : name;
-            if (!path.startsWith("src/main/") && !path.startsWith("src/test/") &&
+            if (toolchain == LocalToolchain.MAVEN && !path.startsWith("src/main/") && !path.startsWith("src/test/") &&
                     (directory || (!path.equals("pom.xml") && !path.equals("README.md")))) {
                 throw new IllegalArgumentException("写入范围须位于 src/main、src/test、pom.xml 或 README.md。");
             }
@@ -159,7 +170,7 @@ final class LocalRepositoryFiles {
         for (var change : changes) {
             String name = name(change.file());
             boolean created = change.before() == null;
-            if (created && name.startsWith("src/test/")) createdTestFiles.add(change.file());
+            if (created && isTestFile(name)) createdTestFiles.add(change.file());
             receipts.add(new WriteReceipt(name, created, LocalWorkspaces.sha(change.after()), change.after().length));
         }
         return List.copyOf(receipts);
@@ -183,7 +194,7 @@ final class LocalRepositoryFiles {
             if (!expectedHash.equals(LocalWorkspaces.sha(before))) {
                 throw new IllegalArgumentException("文件与期望 SHA-256 不一致，请重新读取当前版本。");
             }
-            if (name.startsWith("src/test/") && !createdTestFiles.contains(file)) {
+            if (isTestFile(name) && !createdTestFiles.contains(file)) {
                 throw new IllegalArgumentException("保留已有测试，回归用例须写入新测试文件。");
             }
         }
@@ -194,6 +205,14 @@ final class LocalRepositoryFiles {
         }
         if (name.equals("pom.xml")) LocalWorkspaces.verifyPom(bytes);
         return new Change(file, before, bytes);
+    }
+
+    private boolean isTestFile(String name) {
+        if (toolchain == LocalToolchain.MAVEN) return name.startsWith("src/test/");
+        var path = "/" + name.toLowerCase(Locale.ROOT);
+        var leaf = path.substring(path.lastIndexOf('/') + 1);
+        return path.contains("/tests/") || path.contains("/test/")
+                || leaf.startsWith("test_") || leaf.matches(".+_test\\.(py|c|cc|cpp|cxx)");
     }
 
     private static String replaceText(byte[] before, String oldText, String newText) throws CharacterCodingException {
@@ -304,14 +323,14 @@ final class LocalRepositoryFiles {
     }
 
     private static void requireTextFile(String name) {
-        if (!textFile(name)) throw new IllegalArgumentException("请选择 Java、Maven 配置或受支持的文本资源。");
+        if (!textFile(name)) throw new IllegalArgumentException("请选择受支持的源码、构建配置或文本资源。");
     }
 
     private static boolean textFile(String name) {
         String leaf = name.substring(name.lastIndexOf('/') + 1).toLowerCase(Locale.ROOT);
         int dot = leaf.lastIndexOf('.');
         return !leaf.startsWith(".") && !leaf.startsWith("credentials.") && !leaf.startsWith("secrets.") &&
-                (leaf.equals("license") || dot > 0 && TEXT_SUFFIXES.contains(leaf.substring(dot + 1)));
+                (leaf.equals("license") || leaf.equals("makefile") || dot > 0 && TEXT_SUFFIXES.contains(leaf.substring(dot + 1)));
     }
 
     private static String utf8(byte[] bytes) throws CharacterCodingException {

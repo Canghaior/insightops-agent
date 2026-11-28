@@ -56,6 +56,7 @@ spring:
 insightops:
   local-execution:
     enabled: ${INSIGHTOPS_LOCAL_EXECUTION_ENABLED:false}
+    toolchain-image: ${INSIGHTOPS_LOCAL_EXECUTION_TOOLCHAIN_IMAGE:}
     workspaces-root: ${INSIGHTOPS_LOCAL_EXECUTION_WORKSPACES_ROOT:}
     legacy-workspace-id: ${INSIGHTOPS_LOCAL_EXECUTION_LEGACY_WORKSPACE_ID:}
     data-root: ${INSIGHTOPS_LOCAL_EXECUTION_DATA_ROOT:}

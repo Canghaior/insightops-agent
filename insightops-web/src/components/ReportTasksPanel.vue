@@ -163,7 +163,7 @@ function buildName(id: string) {
           <button v-if="!draft && latestTask(selected)?.id === selected.id" type="button" class="text-button" @click="editTask(selected)">补充或更正任务</button>
         </div>
         <LocalExecutionPanel
-          v-if="!draft && selected.engineeringBaselineId" :key="selected.id"
+          v-if="!draft" :key="selected.id"
           :report-id="reportId" :task-version-id="selected.id" :frozen-task="selected.fields" @completed="refreshEvidence"
         />
         <ReportTaskResultEditor

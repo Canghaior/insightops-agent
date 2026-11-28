@@ -27,7 +27,7 @@ final class LocalWorkspaces {
     private static final String WORKSPACE_ID = "[A-Za-z0-9][A-Za-z0-9_.-]{0,79}";
     private static final String REVISION = "[0-9a-f]{40}";
 
-    record Workspace(String id, String revision) {}
+    record Workspace(String id, String revision, List<LocalToolchain> toolchains) {}
     record Branch(String name, String revision, boolean checkedOut) {}
 
     private final Path catalog;
@@ -78,10 +78,47 @@ final class LocalWorkspaces {
         var source = registered(tenant, id);
         var revision = git(source, active, 500, "rev-parse", "--verify", "HEAD^{commit}").text().strip();
         if (!revision.matches(REVISION)) throw new IllegalArgumentException("当前登记仓库没有可用的 Git 提交。");
-        if (!git(source, active, 500, "cat-file", "-t", revision + ":pom.xml").text().strip().equals("blob")) {
-            throw new IllegalArgumentException("登记仓库没有根 pom.xml 文件。");
+        var manifests = rootManifests(source, revision, active);
+        var toolchains = new ArrayList<LocalToolchain>();
+        for (var toolchain : LocalToolchain.values()) {
+            if (toolchain.manifests().stream().anyMatch(manifests::contains)) toolchains.add(toolchain);
         }
-        return new Workspace(id, revision);
+        if (toolchains.isEmpty()) throw new IllegalArgumentException("登记仓库缺少受支持的根目录构建配置。");
+        return new Workspace(id, revision, List.copyOf(toolchains));
+    }
+
+    private List<String> rootManifests(Path source, String revision, BooleanSupplier active) throws IOException {
+        var command = new ArrayList<>(List.of("ls-tree", "-z", revision, "--"));
+        for (var toolchain : LocalToolchain.values()) command.addAll(toolchain.manifests());
+        var entries = git(source, active, 4000, command.toArray(String[]::new)).text();
+        var manifests = new ArrayList<String>();
+        for (String entry : entries.split("\\x00")) {
+            if (entry.startsWith("100644 blob ") || entry.startsWith("100755 blob ")) {
+                manifests.add(entry.substring(entry.indexOf('\t') + 1));
+            }
+        }
+        return manifests;
+    }
+
+    LocalToolchainSnapshot freeze(UUID tenant, Workspace workspace, LocalToolchain toolchain, String imageId,
+                                  BooleanSupplier active) throws IOException {
+        var source = registered(tenant, workspace.id());
+        var manifests = rootManifests(source, workspace.revision(), active);
+        String selected = toolchain.manifests().stream().filter(manifests::contains).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("指定 Git 提交缺少所选工具链的构建配置。"));
+        var content = git(source, active, MAX_PATCH, "cat-file", "blob", workspace.revision() + ":" + selected).bytes();
+        return new LocalToolchainSnapshot(selected, sha(content), imageId);
+    }
+
+    Path prepareToolchain(Path source, String revision, LocalToolchainSnapshot snapshot, Path runDirectory,
+                          BooleanSupplier active) throws IOException {
+        var root = checkout(source, revision, runDirectory.resolve("workspace"), active);
+        Path manifest = root.resolve(snapshot.manifestPath());
+        if (!Files.isRegularFile(manifest, LinkOption.NOFOLLOW_LINKS) || Files.size(manifest) > MAX_PATCH ||
+                !sha(Files.readAllBytes(manifest)).equals(snapshot.manifestSha256())) {
+            throw new IllegalArgumentException("选定提交的构建配置与冻结的原件不一致。");
+        }
+        return root;
     }
 
     Path prepare(UUID tenant, Workspace frozen, String expectedPom, Path runDirectory, BooleanSupplier active) throws IOException {

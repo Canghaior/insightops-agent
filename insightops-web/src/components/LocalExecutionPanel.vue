@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { RouteLocationRaw } from 'vue-router'
 import { displayTime, evidenceError } from '@/api/buildEvidence'
 import type { TaskFields } from '@/api/reportTasks'
 import LocalGitApplication from './LocalGitApplication.vue'
 import { cancelLocalExecution, continueLocalExecution, fetchLocalEvidence, fetchLocalExecution, fetchLocalPatch, localExecutionOverview,
   startLocalExecution, type LocalExecutionDetail, type LocalOverview, type LocalRun, type LocalRunEvent,
-  type LocalRunStatus, type RegressionComparison } from '@/api/localExecution'
+  type LocalRunStatus, type LocalToolchain, type RegressionComparison } from '@/api/localExecution'
 
 const props = defineProps<{ reportId: string; taskVersionId: string; frozenTask: TaskFields
   initialRunId?: string; reportLocation?: RouteLocationRaw; scopePaths?: string[] }>()
@@ -17,7 +17,10 @@ const statusLabels: Record<LocalRunStatus, string> = {
 }
 const tools: Record<string, string> = {
   list_files: '列出项目文件', search_code: '搜索代码', read_file: '读取文件', read_files: '读取多份文件', write_file: '实际写入文件',
-  write_files: '成组写入文件', run_maven_tests: '运行 Maven',
+  write_files: '成组写入文件', run_maven_tests: '运行 Maven', run_project_tests: '构建并测试候选',
+}
+const toolchainLabels: Record<LocalToolchain, string> = {
+  MAVEN: 'Java · Maven', PYTEST: 'Python · pytest', CMAKE: 'C / C++ · CMake / CTest',
 }
 const overview = ref<LocalOverview>()
 const current = ref<LocalExecutionDetail>()
@@ -31,9 +34,10 @@ const scopedPaths = listedPaths.filter(path => !path.includes('..')).map(path =>
   path.endsWith('/') || path.split('/').at(-1)?.includes('.') ? path : path + '/')
 const scopes = ref((props.scopePaths ?? [...new Set(scopedPaths)]).join('\n'))
 const selectedClasses = ref(false)
+const selectedToolchain = ref<LocalToolchain>('MAVEN')
 const classNames = ref('')
 const tests = computed(() => [...new Set(classNames.value.trim().split(/[\s,，]+/).filter(Boolean))])
-const validTests = computed(() => !selectedClasses.value || (tests.value.length > 0 && tests.value.length <= 12
+const validTests = computed(() => selectedToolchain.value !== 'MAVEN' || !selectedClasses.value || (tests.value.length > 0 && tests.value.length <= 12
   && tests.value.every(name => name.length <= 160 && /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/.test(name))))
 const patch = ref<{ title: string; content: string }>()
 const editingContinuation = ref(false)
@@ -42,8 +46,12 @@ const error = ref('')
 const busy = ref(false)
 const downloadBusy = ref(false)
 const workspace = computed(() => overview.value?.workspaces.find(item => item.id === selectedWorkspace.value))
+const toolchainOptions = computed<LocalToolchain[]>(() => workspace.value ? workspace.value.toolchains ?? ['MAVEN'] : [])
+watch(toolchainOptions, options => {
+  if (options.length && !options.includes(selectedToolchain.value)) selectedToolchain.value = options[0]!
+})
 const activeRun = computed(() => overview.value?.runs.find(run => !run.finishedAt))
-const canStart = computed(() => overview.value?.taskReady && workspace.value && selectedModel.value &&
+const canStart = computed(() => overview.value?.taskReady && workspace.value && toolchainOptions.value.includes(selectedToolchain.value) && selectedModel.value &&
   instruction.value.trim() && scopes.value.trim() && validTests.value && !activeRun.value)
 const canContinue = computed(() => overview.value?.taskReady && current.value?.run.canContinue && !activeRun.value)
 const builds = computed(() => current.value?.events.filter(event => event.type === 'BUILD') ?? [])
@@ -127,9 +135,12 @@ async function poll(id: string, token: number) {
 
 async function start() {
   if (!canStart.value || !workspace.value || busy.value) return
+  const buildPlan = selectedToolchain.value !== 'MAVEN'
+    ? { mode: 'ALL_TESTS' as const, testClasses: [], toolchain: selectedToolchain.value }
+    : selectedClasses.value ? { mode: 'SELECTED_CLASSES' as const, testClasses: tests.value } : undefined
   const data = { workspace: workspace.value.id, sourceRevision: workspace.value.revision, modelChoice: selectedModel.value,
     instruction: instruction.value.trim(), writeScopes: scopes.value.split(/\r?\n/).map(item => item.trim()).filter(Boolean),
-    ...(selectedClasses.value ? { buildPlan: { mode: 'SELECTED_CLASSES' as const, testClasses: tests.value } } : {}) }
+    ...(buildPlan ? { buildPlan } : {}) }
   await submitRun(JSON.stringify(data), requestId => startLocalExecution(props.reportId, props.taskVersionId, { ...data, requestId }),
     '本地试改未能启动。')
 }
@@ -218,8 +229,8 @@ function written(event: LocalRunEvent) {
   <p v-else-if="reportLocation && !overview?.enabled" class="subtle">当前实例未开启本地工程执行。</p>
   <section v-if="overview?.enabled" aria-label="本地工程执行" class="local-execution">
     <header><h5>本地工程执行</h5></header>
-    <p v-if="!overview.taskReady">任务就绪且关联冻结的工程基线后，可从指定 Git 提交本地试改。</p>
-    <p v-else-if="!overview.workspaces.length">此工作区尚未登记可用的 Maven 仓库。请核对工作区登记目录和仓库根 POM。</p>
+    <p v-if="!overview.taskReady">任务就绪后，可选择登记仓库与工具链开始试改。</p>
+    <p v-else-if="!overview.workspaces.length">没有适用于此任务的本地仓库。请核对仓库登记、根目录构建配置和验证环境。</p>
     <p v-else-if="!overview.models.length">当前没有已启用的执行模型。</p>
     <details v-else :open="!selectedRun" class="start-form">
       <summary>发起本地试改</summary>
@@ -227,14 +238,22 @@ function written(event: LocalRunEvent) {
         <div class="fields">
           <label>本地仓库 <select v-model="selectedWorkspace" required><option v-if="reportLocation" disabled value="">选择登记仓库</option><option v-for="item in overview.workspaces" :key="item.id" :value="item.id">{{ item.id }}</option></select></label>
           <label>执行模型 <select v-model="selectedModel"><option v-for="item in overview.models" :key="item.id" :value="item.id">{{ item.label }} · {{ item.provider }}</option></select></label>
+          <label v-if="toolchainOptions.length">工具链
+            <select v-model="selectedToolchain">
+              <option v-for="toolchain in toolchainOptions" :key="toolchain" :value="toolchain">{{ toolchainLabels[toolchain] }}</option>
+            </select>
+          </label>
         </div>
         <p v-if="workspace" class="revision">Git 起点 <code>{{ workspace.revision }}</code></p>
         <label>本地改动指令 <textarea v-model="instruction" :maxlength="6000" rows="4" required placeholder="说明要改变的行为、要保留的行为和需要验证的结果。" /></label>
-        <label>允许写入的路径 <textarea v-model="scopes" :readonly="!!scopePaths" rows="3" required aria-describedby="local-execution-path-help" placeholder="src/main/java/模块目录/&#10;src/test/java/模块目录/" /></label>
+        <label>允许写入的路径 <textarea v-model="scopes" :readonly="!!scopePaths" rows="3" required aria-describedby="local-execution-path-help" placeholder="每行一个仓库相对路径" /></label>
         <p id="local-execution-path-help" class="hint">{{ scopedPaths.length ? '已从冻结任务范围提取路径，请核对。' : '冻结任务范围未列出具体路径，请填写本次授权的文件或目录。' }}每行一个，目录以 / 结尾。系统将在首次模型调用前执行原版本测试。</p>
-        <label>构建方案 <select v-model="selectedClasses"><option :value="false">Maven test · 默认测试范围</option><option :value="true">Maven test · 指定测试类</option></select></label>
-        <label v-if="selectedClasses">测试类名 <textarea v-model="classNames" rows="2" placeholder="AmountRuleTest, AmountRuleRegressionTest" required /></label>
-        <p v-if="selectedClasses" class="hint">输入 1 至 12 个类名，可用逗号或换行分隔。请包含已有测试；计划新增的回归类也需列入。三次对照使用相同选择器。</p>
+        <template v-if="selectedToolchain === 'MAVEN' && workspace">
+          <label>构建方案 <select v-model="selectedClasses"><option :value="false">Maven test · 默认测试范围</option><option :value="true">Maven test · 指定测试类</option></select></label>
+          <label v-if="selectedClasses">测试类名 <textarea v-model="classNames" rows="2" placeholder="AmountRuleTest, AmountRuleRegressionTest" required /></label>
+          <p v-if="selectedClasses" class="hint">输入 1 至 12 个类名，可用逗号或换行分隔。请包含已有测试与计划新增的回归类。</p>
+        </template>
+        <p v-else-if="workspace" class="hint">使用登记提交与本机验证镜像，执行项目配置的全部测试。</p>
         <button type="submit" class="send-button" :disabled="busy || !canStart">开始本地试改</button>
       </form>
     </details>
@@ -252,7 +271,11 @@ function written(event: LocalRunEvent) {
         <p v-if="stopped" class="round-limit">{{ stopped }}</p>
         <p v-if="note">{{ note }}</p>
       </div>
-      <p class="revision">任务基线 v{{ current.run.baselineVersion }} · {{ current.run.input.modelChoice }} · <code>{{ current.run.input.sourceRevision }}</code></p>
+      <p class="revision">
+        <span>{{ current.run.baselineVersion ? '任务基线 v' + current.run.baselineVersion : 'Git 基线' }}</span>
+        · {{ toolchainLabels[current.run.input.buildPlan?.toolchain ?? 'MAVEN'] }}
+        · {{ current.run.input.modelChoice }} · <code>{{ current.run.input.sourceRevision }}</code>
+      </p>
       <div v-if="current.run.input.continuation || current.run.canContinue" class="actions">
         <button v-if="current.run.input.continuation" type="button" class="secondary-button"
           @click="inspect(current.run.input.continuation.runId)">查看上轮</button>
@@ -277,12 +300,13 @@ function written(event: LocalRunEvent) {
         <li v-for="event in builds" :key="event.sequence">
           <strong>{{ event.message }}</strong><span v-if="typeof event.details.passed === 'boolean'"> · {{ event.details.passed ? '通过' : '未通过' }}</span> · {{ buildSummary(event) }}
           <code v-if="Array.isArray(event.details.command)">{{ event.details.command.join(' ') }}</code>
+          <p v-if="event.details.issue">{{ event.details.issue }}</p>
         </li>
       </ul>
       <section v-if="regression" aria-label="回归用例对照">
         <h6>回归用例对照</h6>
         <p>原回归通过 {{ regression.baselinePassingOnCandidate }} 项，基线实际执行 {{ regression.baselineExecuted }} 项。</p>
-        <p>新增用例在旧实现断言失败、在候选通过 {{ regression.failedThenPassed }} 项。另有 {{ regression.undistinguished }} 组无法区分。</p>
+        <p>{{ current.run.toolchainSnapshot ? '基线用例' : '新增用例' }}在旧实现断言失败、在候选通过 {{ regression.failedThenPassed }} 项。另有 {{ regression.undistinguished }} 组无法区分。</p>
         <p v-if="regression.limitation">{{ regression.limitation }}</p>
         <p v-if="regression.unobservedTestSources?.length">未在测试 XML 定位到的新增 Java 源文件：{{ regression.unobservedTestSources.join('、') }}</p>
         <details v-if="regression.cases.length">

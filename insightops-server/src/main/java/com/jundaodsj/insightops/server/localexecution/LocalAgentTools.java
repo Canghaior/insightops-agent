@@ -52,6 +52,10 @@ final class LocalAgentTools {
             "在隔离容器运行当前工作副本的真实 Maven test，返回退出码、Surefire 计数和日志。应在修改完成后调用。", """
             {"type":"object","properties":{},"additionalProperties":false}
             """);
+    private static final FunctionDefinition PROJECT_TEST = function("run_project_tests",
+            "用冻结的工具链在隔离容器实际构建并测试候选，返回退出码、用例计数和日志。应在修改完成后调用。", """
+            {"type":"object","properties":{},"additionalProperties":false}
+            """);
     private static final FunctionDefinition WRITE_FILES = function("write_files",
             "联动修改多个授权文件。每项可用 oldText 精确替换唯一原文，或省略 oldText 写入完整文件。全部校验后写入。", """
             {"type":"object","properties":{"edits":{"type":"array","items":{"type":"object","properties":{
@@ -63,16 +67,24 @@ final class LocalAgentTools {
     private final ObjectMapper json;
     private final LocalRepositoryFiles files;
     private final TestCandidate tester;
+    private final FunctionDefinition testDefinition;
 
     LocalAgentTools(ObjectMapper json, LocalRepositoryFiles files, TestCandidate tester) {
+        this(json, files, tester, LocalToolchain.MAVEN);
+    }
+
+    LocalAgentTools(ObjectMapper json, LocalRepositoryFiles files, TestCandidate tester, LocalToolchain toolchain) {
         this.json = json.copy().enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
                 .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
         this.files = files;
         this.tester = tester;
+        this.testDefinition = toolchain == LocalToolchain.MAVEN ? TEST : PROJECT_TEST;
     }
 
-    static List<FunctionDefinition> definitions(boolean edit) {
-        return edit ? List.of(LIST, SEARCH, READ, READ_FILES, WRITE, WRITE_FILES, TEST)
+    String testToolName() { return testDefinition.name(); }
+
+    List<FunctionDefinition> definitions(boolean edit) {
+        return edit ? List.of(LIST, SEARCH, READ, READ_FILES, WRITE, WRITE_FILES, testDefinition)
                 : List.of(LIST, SEARCH, READ, READ_FILES);
     }
 
@@ -105,7 +117,7 @@ final class LocalAgentTools {
                     yield List.copyOf(excerpts);
                 }
                 case "write_file" -> files.writeAll(List.of(edit(args))).getFirst();
-                case "run_maven_tests" -> {
+                case "run_maven_tests", "run_project_tests" -> {
                     keys(args);
                     yield tester.run();
                 }

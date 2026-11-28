@@ -110,6 +110,11 @@ public class RepositoryProjectController {
         return response(request, upgrades.profile(CurrentAccount.actor(request), id));
     }
 
+    @PostMapping("/{id}/decision-system")
+    public ApiResponse<DecisionSystem> decisionSystem(@PathVariable UUID id, HttpServletRequest request) {
+        return response(request, new DecisionSystem(baselines.decisionSystem(CurrentAccount.actor(request), id)));
+    }
+
     @PostMapping("/{id}/upgrade-runs")
     public ApiResponse<AgentWorkflowRunService.LaunchResult> upgrade(@PathVariable UUID id,
             @RequestBody RepositoryProjectUpgradeService.Launch input, HttpServletRequest request) {
@@ -146,6 +151,8 @@ public class RepositoryProjectController {
     }
 
     public record Create(UUID importId, String name) {}
+
+    public record DecisionSystem(UUID systemId) {}
 
     public record Publish(int batchCount, int baseVersion) {}
 

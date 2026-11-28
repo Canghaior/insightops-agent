@@ -34,6 +34,10 @@ public interface RepositoryProjectStore {
 
     void linkBaseline(Project project, BaselineLink link);
 
+    Optional<UUID> decisionSystem(ActorContext actor, UUID projectId);
+
+    void linkDecisionSystem(ActorContext actor, UUID projectId, UUID systemId);
+
     record BaselineLink(UUID systemId, UUID baselineId, Instant capturedAt) {}
 
     record Project(UUID id, String name, UUID importId, String rootName, int version, long fileCount,

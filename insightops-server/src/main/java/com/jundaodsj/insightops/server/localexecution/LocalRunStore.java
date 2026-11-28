@@ -33,7 +33,9 @@ final class LocalRunStore {
     }
 
     record Run(UUID id, UUID reportId, UUID taskVersionId, UUID actorId, UUID workspaceId, UUID baselineId,
-               int baselineVersion, String pomSha256, Command input, Status status, Instant createdAt, Instant updatedAt,
+               Integer baselineVersion, String pomSha256,
+               @JsonInclude(JsonInclude.Include.NON_NULL) LocalToolchainSnapshot toolchainSnapshot,
+               Command input, Status status, Instant createdAt, Instant updatedAt,
                Instant finishedAt, boolean cancelRequested, String note, UUID verificationId, String patchSha256) {
         boolean finished() { return finishedAt != null; }
         @JsonProperty("canContinue")
@@ -50,7 +52,8 @@ final class LocalRunStore {
     private final ObjectMapper json;
     private final RowMapper<Run> mapper = (r, row) -> new Run(uuid(r, "id"), uuid(r, "report_id"),
             uuid(r, "task_version_id"), uuid(r, "actor_id"), uuid(r, "workspace_id"), uuid(r, "baseline_id"),
-            r.getInt("baseline_version"), r.getString("pom_sha256"), read(r.getString("input"), Command.class),
+            r.getObject("baseline_version", Integer.class), r.getString("pom_sha256"),
+            readToolchainSnapshot(r.getString("toolchain_snapshot")), read(r.getString("input"), Command.class),
             Status.valueOf(r.getString("status")), instant(r, "created_at"), instant(r, "updated_at"),
             instant(r, "finished_at"), r.getBoolean("cancel_requested"), r.getString("note"),
             uuid(r, "verification_id"), r.getString("patch_sha256"));
@@ -60,16 +63,22 @@ final class LocalRunStore {
         this.json = json;
     }
 
-    boolean insert(UUID id, ActorContext actor, UUID report, UUID task, UUID baseline, int baselineVersion,
-                   String pomSha, Command input) {
+    boolean insert(UUID id, ActorContext actor, UUID report, UUID task, UUID baseline, Integer baselineVersion,
+                   String pomSha, LocalToolchainSnapshot toolchainSnapshot, Command input) {
         return jdbc.sql("""
                 INSERT INTO local_engineering_run (id, report_id, task_version_id, actor_id, workspace_id, request_id,
-                    baseline_id, baseline_version, pom_sha256, input, status)
+                    baseline_id, baseline_version, pom_sha256, toolchain_snapshot, input, status)
                 VALUES (:id, :report, :task, :actor, :workspace, :request, :baseline, :version, :pom,
-                    cast(:input as jsonb), 'QUEUED') ON CONFLICT DO NOTHING
+                    cast(:toolchain as jsonb), cast(:input as jsonb), 'QUEUED') ON CONFLICT DO NOTHING
                 """).param("id", id).param("report", report).param("task", task).param("actor", actor.userId())
                 .param("workspace", actor.workspaceId()).param("request", input.requestId()).param("baseline", baseline)
-                .param("version", baselineVersion).param("pom", pomSha).param("input", write(input)).update() == 1;
+                .param("version", baselineVersion).param("pom", pomSha)
+                .param("toolchain", toolchainSnapshot == null ? null : write(toolchainSnapshot))
+                .param("input", write(input)).update() == 1;
+    }
+
+    private LocalToolchainSnapshot readToolchainSnapshot(String value) {
+        return value == null ? null : read(value, LocalToolchainSnapshot.class);
     }
 
     List<Run> list(ActorContext actor, UUID report, UUID task) {

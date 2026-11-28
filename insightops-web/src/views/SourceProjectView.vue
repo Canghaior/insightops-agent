@@ -2,7 +2,7 @@
 import { computed, defineAsyncComponent, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
-  getProjectActivityEntry, getSourceProject, launchSourceProjectTask, sourceProjectError,
+  getProjectActivityEntry, getSourceProject, launchSourceProjectTask, projectDecisionSystem, sourceProjectError,
   type ProjectActivity, type ProjectTaskRequest, type SourceProject, type SourceProjectBaseline, type SourceProjectDetail,
 } from '@/api/repositoryProjects'
 import ProjectActivityList from '@/components/ProjectActivityList.vue'
@@ -34,6 +34,7 @@ const submitting = ref(false)
 const settingsOpen = ref(false)
 const updating = ref(false)
 const capturingBaseline = ref(false)
+const openingDecision = ref(false)
 const error = ref('')
 const entryError = ref('')
 const launchError = ref('')
@@ -99,6 +100,21 @@ async function launch() {
   } finally {
     if (props.id === project.id) submitting.value = false
   }
+}
+
+async function openDecision() {
+  if (openingDecision.value) return
+  const projectId = props.id
+  openingDecision.value = true
+  launchError.value = ''
+  try {
+    const { systemId } = await projectDecisionSystem(projectId)
+    if (props.id === projectId && tab.value === 'trial') {
+      await router.push({ name: 'system-decision', params: { id: systemId }, query: { sourceProject: projectId } })
+    }
+  } catch (reason) {
+    if (props.id === projectId) launchError.value = sourceProjectError(reason, '无法打开项目的系统决策评估。')
+  } finally { openingDecision.value = false }
 }
 
 function sourceUpdated(project: SourceProject) {
@@ -238,7 +254,15 @@ onUnmounted(() => { loadSequence++; entrySequence++; pending = undefined })
           <button type="button" class="primary-button" @click="configureBaseline">添加运行基线</button>
         </div>
       </template>
-      <ProjectActivityList v-else :project-id="id" :view="tab === 'history' ? 'HISTORY' : tab === 'reports' ? 'REPORTS' : 'TRIAL_REPORTS'" />
+      <template v-else>
+        <div v-if="tab === 'trial'" class="workspace-actions">
+          <button type="button" class="primary-button" :disabled="openingDecision" @click="openDecision">
+            {{ openingDecision ? '正在打开…' : '新建项目决策评估' }}
+          </button>
+          <p v-if="launchError" class="stream-error" role="alert">{{ launchError }}</p>
+        </div>
+        <ProjectActivityList :project-id="id" :view="tab === 'history' ? 'HISTORY' : tab === 'reports' ? 'REPORTS' : 'TRIAL_REPORTS'" />
+      </template>
     </template>
   </section>
 </template>

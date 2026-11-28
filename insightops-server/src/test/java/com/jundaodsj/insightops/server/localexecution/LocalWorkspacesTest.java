@@ -37,7 +37,7 @@ class LocalWorkspacesTest {
         Files.writeString(source, "// unsaved by user\nclass Rule {}\n");
         var tenant = UUID.randomUUID();
         var other = UUID.randomUUID();
-        var workspaces = new LocalWorkspaces(new LocalExecutionProperties(catalog, data, cache, null, null, tenant, null));
+        var workspaces = new LocalWorkspaces(new LocalExecutionProperties(catalog, data, cache, null, null, tenant, null, null));
         var entry = workspaces.list(tenant).getFirst();
         assertThat(workspaces.list(other)).isEmpty();
         assertThatThrownBy(() -> workspaces.check(other, entry.id(), LocalProcess.ACTIVE)).isInstanceOf(IllegalArgumentException.class);
@@ -96,7 +96,7 @@ class LocalWorkspacesTest {
         assertThat(workspaces.list(other)).extracting(LocalWorkspaces.Workspace::id).containsExactly("second");
         assertThat(workspaces.list(tenant)).extracting(LocalWorkspaces.Workspace::id).containsExactly("amount-rule");
         assertThatThrownBy(() -> workspaces.check(tenant, "second", LocalProcess.ACTIVE)).isInstanceOf(IllegalArgumentException.class);
-        var scoped = new LocalWorkspaces(new LocalExecutionProperties(catalog, data, cache, null, null, null, null));
+        var scoped = new LocalWorkspaces(new LocalExecutionProperties(catalog, data, cache, null, null, null, null, null));
         assertThat(scoped.list(tenant)).isEmpty();
         assertThatThrownBy(() -> scoped.check(tenant, "amount-rule", LocalProcess.ACTIVE)).isInstanceOf(IllegalArgumentException.class);
     }

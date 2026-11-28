@@ -130,6 +130,10 @@ export async function captureProjectBaseline(id: string, input: ProjectBaselineC
   return response.data.data
 }
 
+export async function projectDecisionSystem(id: string) {
+  return (await apiClient.post<{ data: { systemId: string } }>(base + '/' + encodeURIComponent(id) + '/decision-system')).data.data
+}
+
 export async function projectUpgradeProfile(id: string): Promise<ProjectUpgradeProfile> {
   return (await apiClient.get(base + '/' + encodeURIComponent(id) + '/upgrade-profile')).data.data
 }

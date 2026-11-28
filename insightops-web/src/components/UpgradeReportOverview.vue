@@ -66,7 +66,7 @@ const buildLabel = (outcome: string | null) => outcome === 'FAILURE' ? '构建�
           <span>{{ batchName(build.summary) }} <strong :class="{ warning: build.outcome === 'FAILURE' }">{{ buildLabel(build.outcome) }}</strong></span>
           <small v-if="build.diagnostic">{{ build.diagnostic }}</small>
           <small v-if="build.outcome === 'FAILURE' && build.note">{{ build.note }}</small>
-          <a v-if="build.logFileId && build.outcome === 'FAILURE'" :href="buildFileUrl(report.id, build.summary.id, build.logFileId)">下载构建日志</a>
+          <a v-if="build.logFileId && build.outcome === 'FAILURE'" :href="buildFileUrl(build.summary.reportId, build.summary.id, build.logFileId)">下载构建日志</a>
         </li>
       </ul>
     </article>
@@ -91,7 +91,11 @@ const buildLabel = (outcome: string | null) => outcome === 'FAILURE' ? '构建�
         </li>
       </ul>
     </article>
-    <a v-if="reviewAccess === 'open'" class="verification-link" href="#task-build-evidence">{{ overview?.hasMore ? '查看全部工程证据' : '查看验证记录与原件' }}</a>
+    <RouterLink v-if="overview?.reusedFromReportId" class="verification-link"
+      :to="{ name: 'reports', query: { reportId: overview.reusedFromReportId }, hash: '#task-build-evidence' }">
+      沿用同一基线和版本范围的历史验证 · 查看原报告及原件
+    </RouterLink>
+    <a v-else-if="reviewAccess === 'open'" class="verification-link" href="#task-build-evidence">{{ overview?.hasMore ? '查看全部工程证据' : '查看验证记录与原件' }}</a>
   </section>
 </template>
 

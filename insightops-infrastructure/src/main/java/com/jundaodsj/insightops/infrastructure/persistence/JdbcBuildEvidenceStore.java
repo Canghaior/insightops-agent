@@ -43,6 +43,41 @@ public class JdbcBuildEvidenceStore implements BuildEvidenceStore {
                 .query((rs, n) -> summary(rs)).list();
     }
 
+    @Override
+    public Optional<UUID> previousUpgradeEvidenceReport(ActorContext actor, UUID system, UUID reportId) {
+        // Match archived assessment inputs and keep the build batches with their original report.
+        return scoped("""
+                select prior.id
+                  from build_evidence_batch b
+                  join research_report prior on prior.id=b.report_id
+                    and prior.workspace_id=b.workspace_id and prior.user_id=b.owner_user_id
+                  join research_report requested on requested.id=:report
+                    and requested.workspace_id=b.workspace_id and requested.user_id=b.owner_user_id
+                  cross join lateral (
+                    select prior.research_snapshot->'inputs' as old_input,
+                           requested.research_snapshot->'inputs' as new_input
+                  ) scope
+                 where
+                """ + SCOPE + """
+                   and prior.created_at < requested.created_at
+                   and prior.report_type='RESEARCH' and requested.report_type='RESEARCH'
+                   and scope.old_input->>'assessmentType'='UPGRADE_ASSESSMENT'
+                   and scope.new_input->>'assessmentType'='UPGRADE_ASSESSMENT'
+                   and scope.old_input #>> '{systemSnapshot,id}' = cast(:system as text)
+                   and scope.new_input #>> '{systemSnapshot,id}' = cast(:system as text)
+                   and scope.old_input #>> '{systemSnapshot,revision}' = scope.new_input #>> '{systemSnapshot,revision}'
+                   and nullif(scope.old_input #>> '{engineeringBaseline,baseline,id}', '') =
+                       scope.new_input #>> '{engineeringBaseline,baseline,id}'
+                   and scope.old_input->>'projectId'=scope.new_input->>'projectId'
+                   and scope.old_input->>'currentVersion'=scope.new_input->>'currentVersion'
+                   and scope.old_input->>'targetVersion'=scope.new_input->>'targetVersion'
+                   and scope.old_input->>'javaVersion'=scope.new_input->>'javaVersion'
+                   and (scope.old_input->'context') is not distinct from (scope.new_input->'context')
+                 order by prior.created_at desc, prior.id
+                 limit 1
+                """, actor, system).param("report", reportId).query(UUID.class).optional();
+    }
+
     @Override public Optional<Batch> find(ActorContext actor, UUID system, UUID batchId) {
         var details = scoped("select " + SUMMARY + ", b.metadata, b.analysis from build_evidence_batch b where "
                         + SCOPE + " and b.id=:id", actor, system).param("id", batchId)

@@ -10,6 +10,7 @@ public interface BuildEvidenceStore {
     record Receipt(UUID id, String fingerprint) {}
 
     List<Summary> list(ActorContext actor, UUID systemId);
+    Optional<UUID> previousUpgradeEvidenceReport(ActorContext actor, UUID systemId, UUID reportId);
     Optional<Batch> find(ActorContext actor, UUID systemId, UUID batchId);
     Optional<Original> original(ActorContext actor, UUID systemId, UUID batchId, UUID fileId);
     Optional<Receipt> request(ActorContext actor, UUID systemId, UUID requestId);

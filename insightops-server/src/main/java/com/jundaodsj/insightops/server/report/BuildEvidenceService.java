@@ -80,7 +80,12 @@ public class BuildEvidenceService {
     @Transactional(readOnly = true)
     public ReportOverview overview(ActorContext actor, UUID reportId) {
         UUID system = system(actor, reportId);
-        var items = store.list(actor, system).stream().filter(item -> item.reportId().equals(reportId)).limit(7).toList();
+        var available = store.list(actor, system);
+        boolean hasOwnEvidence = available.stream().anyMatch(item -> item.reportId().equals(reportId));
+        var previous = hasOwnEvidence || available.isEmpty() ? null
+                : store.previousUpgradeEvidenceReport(actor, system, reportId).orElse(null);
+        UUID origin = previous == null ? reportId : previous;
+        var items = available.stream().filter(item -> item.reportId().equals(origin)).limit(7).toList();
         var builds = items.stream().limit(6).map(item -> find(actor, system, item.id())).map(batch -> {
             var log = batch.files().stream().filter(file -> file.kind() == FileKind.MAVEN_LOG || file.kind() == FileKind.GRADLE_LOG)
                     .findFirst().orElse(null);
@@ -89,10 +94,10 @@ public class BuildEvidenceService {
             return new ReportBuild(batch.summary(), batch.log().outcome(), batch.log().diagnostic(), batch.metadata().sourceNote(),
                     log == null ? null : log.id(), noteworthy);
         }).toList();
-        return new ReportOverview(builds, items.size() > builds.size());
+        return new ReportOverview(builds, items.size() > builds.size(), builds.isEmpty() ? null : previous);
     }
 
-    public record ReportOverview(List<ReportBuild> builds, boolean hasMore) {}
+    public record ReportOverview(List<ReportBuild> builds, boolean hasMore, UUID reusedFromReportId) {}
     public record ReportBuild(Summary summary, String outcome, String diagnostic, String note, UUID logFileId,
                               List<RegressionCase> noteworthy) {}
     public record RegressionCase(String name, Status status) {}

@@ -9,6 +9,8 @@ import com.jundaodsj.insightops.report.application.BuildEvidence.Counts;
 import com.jundaodsj.insightops.server.report.BuildEvidenceService;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -222,6 +224,34 @@ class BuildEvidenceDatabaseGateTest {
         assertThat(service.require(OWNER, report, committed.summary().id()).files()).hasSize(2);
     }
 
+    @Test void upgradeOverviewReusesEarlierEvidenceOnlyForTheSameFrozenScope() {
+        UUID system = system(OWNER), baseline = UUID.randomUUID(), framework = UUID.randomUUID();
+        Instant archived = Instant.parse("2026-10-15T10:00:00Z");
+        String target = "4.1.5.RELEASE";
+        UUID source = upgradeReport(system, baseline, framework, target, "1.8.0_202", archived);
+        Batch matched = save(OWNER, source, declaration(UUID.randomUUID(), "CANDIDATE"), parts(XML));
+        UUID wrongBaseline = upgradeReport(system, UUID.randomUUID(), framework, target, "1.8.0_202", archived.plusSeconds(1));
+        UUID wrongTarget = upgradeReport(system, baseline, framework, "4.2.0.RELEASE", "1.8.0_202", archived.plusSeconds(2));
+        UUID wrongJdk = upgradeReport(system, baseline, framework, target, "17", archived.plusSeconds(3));
+        UUID current = upgradeReport(system, baseline, framework, target, "1.8.0_202", archived.plusSeconds(4));
+        UUID later = upgradeReport(system, baseline, framework, target, "1.8.0_202", archived.plusSeconds(5));
+        for (UUID other : List.of(wrongBaseline, wrongTarget, wrongJdk, later)) {
+            save(OWNER, other, declaration(UUID.randomUUID(), "CANDIDATE"), parts(XML));
+        }
+        var inherited = service.overview(OWNER, current);
+        assertThat(inherited.reusedFromReportId()).isEqualTo(source);
+        assertThat(inherited.builds()).extracting(BuildEvidenceService.ReportBuild::summary).containsExactly(matched.summary());
+        assertThat(service.overview(OWNER, source).reusedFromReportId()).isNull();
+        UUID earlier = upgradeReport(system, baseline, framework, target, "1.8.0_202", archived.minusSeconds(1));
+        assertThat(service.overview(OWNER, earlier).builds()).isEmpty();
+        UUID untestedTarget = upgradeReport(system, baseline, framework, "4.3.0.RELEASE", "1.8.0_202", archived.plusSeconds(6));
+        assertThat(service.overview(OWNER, untestedTarget).builds()).isEmpty();
+        Batch own = save(OWNER, current, declaration(UUID.randomUUID(), "BASELINE"), parts(XML));
+        var direct = service.overview(OWNER, current);
+        assertThat(direct.reusedFromReportId()).isNull();
+        assertThat(direct.builds()).extracting(BuildEvidenceService.ReportBuild::summary).containsExactly(own.summary());
+    }
+
     private Batch save(ActorContext actor, UUID report, String declaration, Map<String, List<MultipartFile>> parts) {
         return tx.execute(t -> service.importBatch(actor, report, declaration, parts));
     }
@@ -254,15 +284,30 @@ class BuildEvidenceDatabaseGateTest {
     }
 
     private UUID report(ActorContext actor, UUID system) {
-        UUID run = UUID.randomUUID(), report = UUID.randomUUID();
         String inputs = "{\"assessmentType\":\"SYSTEM_DECISION\",\"systemSnapshot\":{\"id\":\"" + system + "\",\"revision\":1}}";
+        return report(actor, system, "DB gate", inputs);
+    }
+
+    private UUID upgradeReport(UUID system, UUID baseline, UUID project, String target, String java, Instant created) {
+        String inputs = """
+                {"assessmentType":"UPGRADE_ASSESSMENT","systemSnapshot":{"id":"%s","revision":1},
+                 "engineeringBaseline":{"baseline":{"id":"%s"}},"projectId":"%s",
+                 "currentVersion":"4.0.9.RELEASE","targetVersion":"%s","javaVersion":"%s"}
+                """.formatted(system, baseline, project, target, java);
+        UUID id = report(OWNER, system, "升级评估（版本范围）", inputs);
+        jdbc.sql("update research_report set created_at=? where id=?").params(Timestamp.from(created), id).update();
+        return id;
+    }
+
+    private UUID report(ActorContext actor, UUID system, String template, String inputs) {
+        UUID run = UUID.randomUUID(), report = UUID.randomUUID();
         jdbc.sql("insert into agent_run(id,workspace_id,owner_user_id,trace_id,status,question) values(?,?,?,?,'SUCCEEDED','DB gate')")
                 .params(run, actor.workspaceId(), actor.userId(), run.toString()).update();
         jdbc.sql("""
                 insert into agent_workflow_run(run_id,workspace_id,owner_user_id,business_system_id,template_name_snapshot,
                     template_version_snapshot,entry_question_snapshot,graph_spec_snapshot,input_snapshot,tool_contract_fingerprint,request_id,created_at)
-                values(?,?,?,?,'DB gate',1,'DB gate','{}',cast(? as jsonb),'DB gate',?,now())
-                """).params(run, actor.workspaceId(), actor.userId(), system, inputs, UUID.randomUUID()).update();
+                values(?,?,?,?,?,1,'DB gate','{}',cast(? as jsonb),'DB gate',?,now())
+                """).params(run, actor.workspaceId(), actor.userId(), system, template, inputs, UUID.randomUUID()).update();
         jdbc.sql("""
                 insert into research_report(id,workspace_id,user_id,title,report_type,period_start,period_end,item_count,high_risk_count,
                     snapshot,markdown_content,source_run_id,research_snapshot)

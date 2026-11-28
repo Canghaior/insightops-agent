@@ -98,7 +98,7 @@ export interface ReportBuild {
   logFileId: string | null
   noteworthy: { name: string; status: CaseStatus }[]
 }
-export interface ReportBuildOverview { builds: ReportBuild[]; hasMore: boolean }
+export interface ReportBuildOverview { builds: ReportBuild[]; hasMore: boolean; reusedFromReportId?: string | null }
 export interface BuildModuleFiles extends BuildModuleDeclaration { xmlFiles: File[] }
 export interface ImportFiles {
   xmlFiles: File[]

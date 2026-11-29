@@ -41,7 +41,11 @@ onMounted(load)
 </template>
 
 <style scoped>
-.model-picker { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
-.model-picker label { display: inline-flex; align-items: center; gap: .6rem; margin: 0; font-weight: 600; }
-.model-picker select { width: auto; max-width: 100%; min-height: 2.4rem; padding: .35rem .6rem; color: inherit; background: var(--panel-soft); border: 1px solid var(--line); color-scheme: light; border-radius: .5rem; }
+.model-picker { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; min-width: 0; max-width: 100%; }
+.model-picker label { display: inline-flex; align-items: center; gap: .6rem; min-width: 0; max-width: 100%; margin: 0; font-weight: 600; }
+.model-picker select { width: auto; min-width: 0; max-width: 100%; min-height: 2.4rem; padding: .35rem .6rem; color: inherit; background: var(--panel-soft); border: 1px solid var(--line); border-radius: .5rem; }
+@media (max-width: 520px) {
+  .model-picker, .model-picker select { width: 100%; }
+  .model-picker label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; width: 100%; font-size: 14px; }
+}
 </style>

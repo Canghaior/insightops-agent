@@ -288,4 +288,7 @@ onUnmounted(() => { loadSequence++; entrySequence++; pending = undefined })
 .workspace-form textarea { min-width: 0; resize: vertical; border: 1px solid var(--line); border-radius: 8px; padding: 12px; background: var(--panel-soft); color: inherit; }
 .workspace-question-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px 14px; flex-wrap: wrap; }
 .workspace-form button { justify-self: start; }
+@media (max-width: 520px) {
+  .workspace-question-footer .primary-button { width: 100%; }
+}
 </style>

@@ -215,7 +215,7 @@ const formatDate = (value: string) => new Date(value).toLocaleString('zh-CN', {
 .entry-arrow { position: absolute; top: 18px; right: 15px; color: var(--muted); }
 .start-card strong { margin-top: 3px; font-size: 15px; }
 .entry-description { font-size: 13px; line-height: 1.55; color: var(--muted); }
-.recent-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 14px; align-items: stretch; }
+.recent-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 14px; align-items: start; }
 .recent-card { padding: 16px 18px; min-width: 0; }
 .recent-header { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 7px; }
 .recent-header h3 { margin: 0; font-size: 16px; }

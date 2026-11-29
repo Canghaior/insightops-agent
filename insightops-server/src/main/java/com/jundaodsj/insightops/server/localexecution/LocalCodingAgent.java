@@ -92,6 +92,8 @@ final class LocalCodingAgent {
         var definitions = tools.definitions(edit);
         Continuation continuation = null;
         boolean readFile = false;
+        // DeepSeek counts thinking tokens against the same response limit as its final answer/tool calls.
+        int outputTokens = model.thinking() ? (edit ? 8192 : 4096) : (edit ? 3600 : 1800);
         records.event(run, "MODEL_INPUT", edit ? "开始执行模型调用" : "开始只读模型分析",
                 Map.of("phase", phase, "requestedModel", model.id(), "systemPrompt", SYSTEM, "userPrompt", prompt,
                         "tools", definitions, "modelTokenLimit", modelTokenLimit));
@@ -99,7 +101,7 @@ final class LocalCodingAgent {
             requireActive(active);
             ensureBudget();
             var roundTools = !edit && readFile && index == rounds ? List.<FunctionDefinition>of() : definitions;
-            var request = new AgentPlanRequest(SYSTEM, prompt, history, roundTools, 0.0, edit ? 3600 : 1800,
+            var request = new AgentPlanRequest(SYSTEM, prompt, history, roundTools, 0.0, outputTokens,
                     null, model, continuation);
             AgentPlanResponse response;
             try {

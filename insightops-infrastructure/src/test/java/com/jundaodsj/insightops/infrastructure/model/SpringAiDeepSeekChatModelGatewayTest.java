@@ -115,6 +115,24 @@ class SpringAiDeepSeekChatModelGatewayTest {
     }
 
     @Test
+    void shouldReportAStreamWithoutAnswerTextAsAnEmptyResponse() {
+        ChatModel chatModel = mock(ChatModel.class);
+        when(chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(
+                new ChatResponse(List.of(new Generation(new AssistantMessage("  "))))));
+        var errors = new ArrayList<ModelCallException>();
+        var events = new ArrayList<ChatStreamEvent>();
+
+        gateway(chatModel).stream(new ChatModelRequest("", "question", 0.2, 128),
+                new ChatStreamListener() {
+                    @Override public void onEvent(ChatStreamEvent event) { events.add(event); }
+                    @Override public void onError(ModelCallException error) { errors.add(error); }
+                });
+
+        assertThat(events).extracting(ChatStreamEvent::type).doesNotContain(ChatStreamEventType.COMPLETED);
+        assertThat(errors).extracting(ModelCallException::code).containsExactly(ModelCallErrorCode.EMPTY_RESPONSE);
+    }
+
+    @Test
     void shouldMapIoFailureWithoutLeakingProviderMessage() {
         ChatModel chatModel = mock(ChatModel.class);
         when(chatModel.call(any(Prompt.class)))

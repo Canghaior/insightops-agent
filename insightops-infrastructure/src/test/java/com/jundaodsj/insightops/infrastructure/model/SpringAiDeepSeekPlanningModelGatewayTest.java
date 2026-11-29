@@ -3,6 +3,7 @@ package com.jundaodsj.insightops.infrastructure.model;
 import com.jundaodsj.insightops.infrastructure.config.DeepSeekModelProperties;
 import com.jundaodsj.insightops.model.application.AgentPlanningModelGateway;
 import com.jundaodsj.insightops.model.application.ModelUsage;
+import com.jundaodsj.insightops.model.application.ResearchModel;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -75,6 +76,31 @@ class SpringAiDeepSeekPlanningModelGatewayTest {
         assertThat(((AssistantMessage) prompt.getValue().getInstructions().get(2)).getToolCalls())
                 .extracting(AssistantMessage.ToolCall::id)
                 .containsExactly("call-previous");
+    }
+
+    @Test
+    void shouldFinishAThinkingTurnWithExistingObservationsAndNoTools() {
+        ChatModel model = mock(ChatModel.class);
+        when(model.call(any(Prompt.class))).thenReturn(new ChatResponse(
+                List.of(new Generation(new AssistantMessage("已核对源码，下一步执行边界测试。")))));
+        var settings = new DeepSeekModelProperties(true, "https://api.deepseek.com", "deepseek-v4-pro",
+                true, 0.2, 4096, 4, 90, 2, false);
+        var gateway = new SpringAiDeepSeekPlanningModelGateway(model, settings, ResearchModel.DEEPSEEK_PRO_THINKING);
+        var exchange = new AgentPlanningModelGateway.ToolExchange(
+                new AgentPlanningModelGateway.PlannedToolCall("read", "read_files", "{}"),
+                "{\"files\":[\"shipping_charge.py\"]}");
+
+        var result = gateway.plan(new AgentPlanningModelGateway.AgentPlanRequest(
+                "Plan safely", "Check the boundary", List.of(exchange), List.of(),
+                0, 512, null, ResearchModel.DEEPSEEK_PRO_THINKING));
+
+        assertThat(result.content()).contains("已核对源码");
+        var prompt = ArgumentCaptor.forClass(Prompt.class);
+        verify(model).call(prompt.capture());
+        var options = (OpenAiChatOptions) prompt.getValue().getOptions();
+        assertThat(options.getToolCallbacks()).isNullOrEmpty();
+        assertThat(options.getToolChoice()).isNull();
+        assertThat(prompt.getValue().getInstructions().get(2).getText()).contains("shipping_charge.py");
     }
 
     private static AgentPlanningModelGateway.AgentPlanRequest request(

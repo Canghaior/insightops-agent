@@ -108,9 +108,12 @@ public class SpringAiDeepSeekChatModelGateway implements ChatModelGateway, Strea
                     },
                     () -> {
                         if (!cancelled.get()) {
-                            Duration timeToFirstToken = firstTokenNanos.get() < 0
-                                    ? null
-                                    : Duration.ofNanos(firstTokenNanos.get());
+                            if (firstTokenNanos.get() < 0) {
+                                listener.onError(new ModelCallException(
+                                        ModelCallErrorCode.EMPTY_RESPONSE, target.provider(), null));
+                                return;
+                            }
+                            Duration timeToFirstToken = Duration.ofNanos(firstTokenNanos.get());
                             listener.onEvent(ChatStreamEvent.completed(
                                     target.provider(),
                                     responseModel.get(),
@@ -176,7 +179,7 @@ public class SpringAiDeepSeekChatModelGateway implements ChatModelGateway, Strea
         }
         String content = response.getResult() == null ? null : response.getResult().getOutput().getText();
         if (content != null && !content.isEmpty()) {
-            firstTokenNanos.compareAndSet(-1L, System.nanoTime() - startedAt);
+            if (!content.isBlank()) firstTokenNanos.compareAndSet(-1L, System.nanoTime() - startedAt);
             listener.onEvent(ChatStreamEvent.delta(content));
         }
     }

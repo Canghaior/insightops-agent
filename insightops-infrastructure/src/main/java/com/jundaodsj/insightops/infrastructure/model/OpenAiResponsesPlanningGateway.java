@@ -37,9 +37,12 @@ final class OpenAiResponsesPlanningGateway implements AgentPlanningModelGateway 
             var input = inputItems(request);
             var params = ResponseCreateParams.builder().model(request.researchModel().modelId())
                     .instructions(request.systemPrompt()).inputOfResponse(input)
-                    .maxOutputTokens(request.maxOutputTokens()).parallelToolCalls(false).store(false)
+                    .maxOutputTokens(request.maxOutputTokens()).store(false)
                     .addInclude(ResponseIncludable.REASONING_ENCRYPTED_CONTENT);
-            for (var tool : request.tools()) params.addTool(function(tool));
+            if (!request.tools().isEmpty()) {
+                params.parallelToolCalls(false);
+                for (var tool : request.tools()) params.addTool(function(tool));
+            }
             var response = client.responses().create(params.build());
             return planResponse(response, input, request.exchanges().size(), startedAt);
         } catch (ModelCallException failure) {

@@ -5,7 +5,7 @@ import { confirmGitChange, listGitBranches, listGitChanges, previewGitChange,
   type GitBranch, type GitChange, type GitPreview, type GitSelection } from '@/api/localExecution'
 
 const props = defineProps<{ reportId: string; taskVersionId: string; runId: string;
-  repositories: { id: string }[]; testSummary: string }>()
+  repositories: { id: string }[]; testSummary: string; testToolchain: string }>()
 const repository = ref('')
 const branch = ref('')
 const branches = ref<GitBranch[]>([])
@@ -133,10 +133,10 @@ function status(item: GitChange) {
         · 当前提交 <code>{{ short(preview.result.plan.revision) }}</code></p>
       <p v-if="preview.result.plan.rollbackOf">确认后在该分支追加撤销提交。</p>
       <template v-else>
-        <p>试改候选 Maven {{ testSummary }}</p>
+        <p>试改候选 · {{ testToolchain }} · {{ testSummary }}</p>
         <p>{{ preview.result.testedTree
           ? '目标起点的文件与试改起点一致。'
-          : '目标起点有其他改动，本轮 Maven 结果覆盖试改候选。请在目标分支复测。' }}</p>
+          : '目标起点有其他改动。本轮测试针对试改候选，请在目标分支复测。' }}</p>
       </template>
       <ul aria-label="目标分支将改动的文件">
         <li v-for="path in preview.result.paths" :key="path"><code>{{ path }}</code></li>
@@ -177,7 +177,7 @@ function status(item: GitChange) {
 .branch-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: .65rem; }
 select { width: 100%; min-width: 0; }
 .actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
-.branch-preview, .branch-history > li { border: 1px solid var(--border, #35484a); border-radius: .5rem; padding: .7rem; }
+.branch-preview, .branch-history > li { border: 1px solid var(--border, var(--line)); border-radius: .5rem; padding: .7rem; }
 .branch-preview p, .branch-history p, h6 { margin: 0; }
 .branch-history { padding: 0; list-style: none; }
 .branch-history button { margin-top: .4rem; }

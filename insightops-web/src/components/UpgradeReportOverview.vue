@@ -109,7 +109,7 @@ const buildLabel = (outcome: string | null) => outcome === 'FAILURE' ? '构建�
 .summary-list > li + li { border-top: 1px solid var(--line); padding-top: 8px; }
 .summary-list a, .summary-list small { font-size: .8rem; }
 .summary-list small, .regression-notes { color: var(--muted); }
-.warning { color: #f1c68a; }
+.warning { color: var(--warning); }
 .counts { font-size: .81rem; }
 .regression-notes { padding-left: 16px; margin: 0; font-size: .78rem; }
 .verification-link { grid-column: 1 / -1; font-size: .83rem; }

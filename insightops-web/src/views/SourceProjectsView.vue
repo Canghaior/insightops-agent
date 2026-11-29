@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ArrowRight, FolderOpened } from '@element-plus/icons-vue'
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
@@ -59,8 +60,14 @@ onMounted(load)
     <p v-if="loading" role="status">正在读取项目…</p>
     <ul v-else-if="projects.length" class="project-list">
       <li v-for="project in projects" :key="project.id" class="panel">
-        <RouterLink :to="{ name: 'source-project', params: { id: project.id } }">{{ project.name }}</RouterLink>
-        <p>{{ project.rootName }} · 源码 v{{ project.version }} · {{ project.fileCount.toLocaleString() }} 个文本文件</p>
+        <RouterLink :to="{ name: 'source-project', params: { id: project.id } }" :aria-label="project.name" class="project-link">
+          <span class="project-icon"><el-icon aria-hidden="true"><FolderOpened /></el-icon></span>
+          <div class="project-copy">
+            <strong>{{ project.name }}</strong>
+            <p>{{ project.rootName === project.name ? '' : project.rootName + ' · ' }}源码 v{{ project.version }} · {{ project.fileCount.toLocaleString() }} 个文本文件</p>
+          </div>
+          <el-icon class="project-arrow" aria-hidden="true"><ArrowRight /></el-icon>
+        </RouterLink>
       </li>
     </ul>
     <p v-else>暂无源码项目。</p>
@@ -84,12 +91,17 @@ onMounted(load)
 
 <style scoped>
 .project-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); list-style: none; gap: 12px; padding: 0; }
-.project-list .panel, .project-create { padding: 20px; }
-.project-list a { font-weight: 700; font-size: 1.05rem; }
-.project-list p { margin: 8px 0 0; color: var(--muted); }
+.project-list .panel { padding: 0; min-width: 0; }
+.project-link { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 17px; border-radius: inherit; }
+.project-link:hover { background: var(--surface); color: var(--accent); }
+.project-icon { display: grid; place-items: center; flex: 0 0 35px; height: 35px; color: var(--accent); background: var(--accent-soft); border-radius: 9px; }
+.project-copy { min-width: 0; overflow-wrap: anywhere; }
+.project-copy p { margin: 5px 0 0; color: var(--muted); font-size: 13px; }
+.project-arrow { margin-left: auto; flex-shrink: 0; color: var(--muted); }
+.project-create { padding: 20px; }
 .project-create { max-width: 690px; display: grid; gap: 14px; margin-top: 18px; }
 .project-create h3 { margin: 0; }
 .project-create label { display: grid; gap: 6px; }
 .project-create input, .project-create select { min-width: 0; padding: 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel-soft); color: inherit; }
-.project-error { color: var(--danger, #df7378); }
+.project-error { color: var(--danger); }
 </style>

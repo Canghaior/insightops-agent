@@ -57,5 +57,5 @@ async function save() {
 .baseline-capture { gap: 14px; margin-top: 14px; }
 .baseline-capture textarea { min-width: 0; padding: 10px; resize: vertical; color: inherit; background: var(--panel-soft); border: 1px solid var(--line); border-radius: 8px; }
 .baseline-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.baseline-error { color: var(--danger, #df7378); margin: 0; }
+.baseline-error { color: var(--danger); margin: 0; }
 </style>

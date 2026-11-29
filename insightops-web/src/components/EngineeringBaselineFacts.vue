@@ -31,6 +31,6 @@ defineProps<{ content: BaselineContent; saved?: BaselineSummary; downloads?: boo
 <style scoped>
 .facts { overflow-wrap: anywhere; } h4 { margin-block: 12px; } h5 { margin: 18px 0 6px; font-size: 1rem; }
 table { width: 100%; border-collapse: collapse; } th,td { text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); padding: 8px 6px; }
-small { display:block; color:var(--muted); } summary { cursor:pointer; } .conflict { border-left:3px solid #dc9e50; padding:8px 14px; }
+small { display:block; color:var(--muted); } summary { cursor:pointer; } .conflict { border-left:3px solid var(--warning); padding:8px 14px; }
 </style>
 

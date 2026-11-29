@@ -43,5 +43,5 @@ onMounted(load)
 <style scoped>
 .model-picker { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
 .model-picker label { display: inline-flex; align-items: center; gap: .6rem; margin: 0; font-weight: 600; }
-.model-picker select { width: auto; max-width: 100%; min-height: 2.4rem; padding: .35rem .6rem; color: inherit; background: var(--panel-soft); border: 1px solid var(--line); color-scheme: dark; border-radius: .5rem; }
+.model-picker select { width: auto; max-width: 100%; min-height: 2.4rem; padding: .35rem .6rem; color: inherit; background: var(--panel-soft); border: 1px solid var(--line); color-scheme: light; border-radius: .5rem; }
 </style>

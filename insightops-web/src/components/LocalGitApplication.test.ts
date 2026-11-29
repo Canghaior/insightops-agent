@@ -4,12 +4,13 @@ import { expect, it } from 'vitest'
 import { apiClient } from '@/api/client'
 import LocalGitApplication from './LocalGitApplication.vue'
 
-it('confirms the previewed branch and applies and rolls back as separate recorded commits', async () => {
+it.each(['Java / Maven', 'Python / pytest', 'C / C++ · CMake / CTest'])(
+  'confirms the %s preview and records application and rollback separately', async (testToolchain) => {
   const original = apiClient.defaults.adapter
   const host = document.createElement('div')
   document.body.appendChild(host)
   const app = createApp(LocalGitApplication, { reportId: 'report', taskVersionId: 'task', runId: 'run',
-    repositories: [{ id: 'sample' }], testSummary: '4 通过' })
+    repositories: [{ id: 'sample' }], testSummary: '4 通过', testToolchain })
   const originalTip = 'a'.repeat(40), appliedTip = 'b'.repeat(40), revertedTip = 'c'.repeat(40)
   const appliedPlan = { repository: 'sample', branch: 'qa', revision: originalTip, resultTree: 'e'.repeat(40),
     patchSha256: 'd'.repeat(64), rollbackOf: null }
@@ -49,7 +50,7 @@ it('confirms the previewed branch and applies and rolls back as separate recorde
     choose(host.querySelectorAll('select')[1]!, 'qa'); await nextTick()
     host.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true })); await settle()
     expect(sent).toHaveLength(1)
-    expect(host.querySelector('[aria-label="Git 确认预览"]')?.textContent).toContain('试改候选 Maven 4 通过')
+    expect(host.querySelector('[aria-label="Git 确认预览"]')?.textContent).toContain('试改候选 · ' + testToolchain + ' · 4 通过')
     button('确认应用')!.click(); await settle()
     expect(sent.at(-1)?.body.plan).toEqual(appliedPlan)
     expect(host.textContent).toContain('已应用')

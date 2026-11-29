@@ -187,7 +187,7 @@ async function save() {
 <style scoped>
 .systems-page { max-width: 1050px; }
 .section-heading, .actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-.primary-button { background: var(--accent); color: #081611; border: 0; border-radius: 9px; padding: 10px 16px; font-weight: 700; cursor: pointer; }
+.primary-button { background: var(--accent); color: var(--on-accent); border: 0; border-radius: 9px; padding: 10px 16px; font-weight: 700; cursor: pointer; }
 .primary-button:disabled { opacity: .5; cursor: default; }
 .back, .scope, .row-meta, .system-row small { color: var(--muted); font-size: .85rem; }
 .scope, .history h3 { margin: 0 0 15px; }
@@ -200,10 +200,10 @@ async function save() {
 .editor { display: grid; gap: 18px; }
 .field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .editor label { display: grid; gap: 6px; font-size: .9rem; }
-.editor input:not([type=checkbox]), .editor textarea { width: 100%; box-sizing: border-box; background: #0c1315; color: inherit; font: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
+.editor input:not([type=checkbox]), .editor textarea { width: 100%; box-sizing: border-box; background: var(--surface); color: inherit; font: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
 .editor textarea { resize: vertical; }
 fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
 .check { display: flex !important; align-items: center; margin: 6px 0; }
-.error { color: #ffb9b1; }
+.error { color: var(--danger); }
 @media (max-width: 640px) { .field-grid { grid-template-columns: 1fr; } .row-meta { max-width: 36%; } }
 </style>

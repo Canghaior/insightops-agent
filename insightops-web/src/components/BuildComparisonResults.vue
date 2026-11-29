@@ -117,7 +117,7 @@ const fileNames = computed(() => new Map([...props.baseline.files, ...props.cand
 .comparison { border-top: 1px solid var(--line); margin-top: .85rem; padding-top: .6rem; min-width: 0 }
 h4, h5 { margin: .55rem 0; font-size: 1rem }
 .scope, .summary { padding: .55rem .7rem; background: var(--panel-soft); border-radius: .4rem }
-.warn { border-inline-start: 2px solid #e1ab65 }
+.warn { border-inline-start: 2px solid var(--warning) }
 .summary p { margin: .2rem 0; white-space: pre-wrap }
 .table-wrap { overflow-x: auto; margin: .75rem 0 }
 table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: .9rem }

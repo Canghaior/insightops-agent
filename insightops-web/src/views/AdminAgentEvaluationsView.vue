@@ -396,7 +396,7 @@ onBeforeUnmount(() => { if (pollHandle) globalThis.clearTimeout(pollHandle) })
 .evaluation-run-row small,.case-result-row small { display:block;color:var(--muted);margin-top:4px }
 .case-result-row { display:grid;grid-template-columns:auto 1fr auto;gap:14px;align-items:start;border-top:1px solid var(--line);padding:14px 0 }
 .baseline-note { padding:12px;border-radius:12px;background:rgba(74,222,128,.08);margin-bottom:10px }
-.queue-note { display:flex;flex-wrap:wrap;gap:8px 16px;padding:12px;border:1px solid rgba(103,212,180,.2);border-radius:12px;background:rgba(103,212,180,.06);margin-bottom:10px }
+.queue-note { display:flex;flex-wrap:wrap;gap:8px 16px;padding:12px;border:1px solid rgba(53, 91, 184, .2);border-radius:12px;background:rgba(53, 91, 184, .06);margin-bottom:10px }
 .queue-note small { flex-basis:100%;color:var(--muted) }
 @media (max-width:1100px) { .evaluation-grid{grid-template-columns:1fr}.evaluation-summary{grid-template-columns:repeat(2,1fr)}.evaluation-run-row{grid-template-columns:auto 1fr}.evaluation-run-row>span{display:none}.derive-form,.evaluation-launch{grid-template-columns:1fr} }
 </style>

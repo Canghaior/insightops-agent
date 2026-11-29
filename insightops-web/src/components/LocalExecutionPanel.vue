@@ -332,17 +332,18 @@ function written(event: LocalRunEvent) {
       <pre v-if="patch" :aria-label="patch.title">{{ patch.content || '没有文件改动。' }}</pre>
       <LocalGitApplication v-if="testedCandidate" :key="current.run.id" :report-id="reportId"
         :task-version-id="taskVersionId" :run-id="current.run.id" :repositories="overview.workspaces"
+        :test-toolchain="toolchainLabels[current.run.input.buildPlan?.toolchain ?? 'MAVEN']"
         :test-summary="buildSummary(testedCandidate)" />
     </article>
   </section>
 </template>
 
 <style scoped>
-.local-execution { display: grid; gap: .75rem; padding: 1rem; border: 1px solid var(--border, #35484a); border-radius: .75rem; }
+.local-execution { display: grid; gap: .75rem; padding: 1rem; border: 1px solid var(--border, var(--line)); border-radius: .75rem; }
 .local-execution h5, .local-execution p { margin: 0; }
 .start-form form, .execution-detail, .continue-form { display: grid; gap: .65rem; padding-top: .7rem; }
-.continue-form { padding: .75rem; border: 1px solid var(--border, #35484a); border-radius: .5rem; }
-.round-limit { color: var(--warning, #e7b487); }
+.continue-form { padding: .75rem; border: 1px solid var(--border, var(--line)); border-radius: .5rem; }
+.round-limit { color: var(--warning); }
 .execution-detail h6 { margin: 0 0 .35rem; }
 .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: .75rem; }
 label { display: grid; gap: .35rem; }
@@ -351,7 +352,7 @@ textarea { resize: vertical; }
 .actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
 summary { cursor: pointer; }
 .event { margin: .4rem 0 0 .75rem; }
-pre { padding: .6rem; overflow: auto; max-height: 22rem; background: var(--surface, #111d20); white-space: pre-wrap; overflow-wrap: anywhere; }
+pre { padding: .6rem; overflow: auto; max-height: 22rem; background: var(--surface); white-space: pre-wrap; overflow-wrap: anywhere; }
 ul { margin: 0; padding-inline-start: 1.25rem; }
 .send-button, .secondary-button { justify-self: start; }
 </style>

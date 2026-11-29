@@ -323,13 +323,13 @@ function basisName(id: string) {
 </template>
 
 <style scoped>
-.review-panel { margin: 1rem 0; padding-block: 1rem; border-block: 1px solid var(--line, #52696355); overflow-wrap: anywhere }
+.review-panel { margin: 1rem 0; padding-block: 1rem; border-block: 1px solid var(--line); overflow-wrap: anywhere }
 .review-panel header, .review-actions { display: flex; gap: .7rem; align-items: center; justify-content: space-between; flex-wrap: wrap }
 .review-actions { justify-content: flex-start; margin-top: .65rem }
 .review-panel h3, .review-panel h4 { margin: .55rem 0 }
 .review-panel p { margin: .55rem 0 }
 .review-panel small, .review-panel dt { opacity: .8 }
-.review-panel a { color: var(--accent, #6bd4ba); text-decoration: underline; text-underline-offset: .15em }
+.review-panel a { color: var(--accent); text-decoration: underline; text-underline-offset: .15em }
 .build-draft, .bound-builds { display: grid; justify-items: start; gap: .45rem; padding: .65rem; margin-top: .75rem; border-inline-start: 2px solid var(--accent); background: var(--panel-soft) }
 .build-draft label { display: grid; gap: .25rem; max-width: 100% }
 .build-draft select { min-width: 0; max-width: 100%; padding: .4rem }
@@ -343,9 +343,9 @@ function basisName(id: string) {
 .review-columns { display: grid; gap: .75rem; grid-template-columns: repeat(auto-fit,minmax(min(12rem,100%),1fr)) }
 .review-choices { display: grid; gap: .35rem }
 .review-choices label { display: flex; align-items: baseline; gap: .5rem }
-.unavailable-uploads { display: grid; justify-items: start; gap: .35rem; border-inline-start: 3px solid var(--warning, #dfad62); padding: .25rem .75rem }
-.review-entry { border-left: 2px solid var(--accent, #49a78c); padding: .45rem .9rem; margin: .8rem 0 }
+.unavailable-uploads { display: grid; justify-items: start; gap: .35rem; border-inline-start: 3px solid var(--warning); padding: .25rem .75rem }
+.review-entry { border-left: 2px solid var(--accent, var(--success)); padding: .45rem .9rem; margin: .8rem 0 }
 .review-entry dl { margin: .5rem 0; display: grid; grid-template-columns: minmax(5em,auto) 1fr; gap: .35rem .75rem; font-size: .94rem }
 .review-entry dd { grid-column: 2; margin: 0; white-space: pre-wrap }
-.review-entry:target { outline: 2px solid var(--accent, #49a78c) }
+.review-entry:target { outline: 2px solid var(--accent, var(--success)) }
 </style>

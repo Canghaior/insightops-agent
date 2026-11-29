@@ -22,7 +22,7 @@ defineProps<{ reportId: string; batchId: string; result: CaseOccurrence; fileNam
 .case-outcome { font-size: .88rem; overflow-wrap: anywhere }
 .case-outcome + .case-outcome { border-top: 1px solid var(--line); margin-top: .45rem; padding-top: .45rem }
 span { font-weight: 600; margin-inline-end: .45rem }
-.attention { color: #ffbc91 }
+.attention { color: var(--warning) }
 summary { cursor: pointer; margin-top: .25rem }
 p, pre { margin: .4rem 0; white-space: pre-wrap; overflow-wrap: anywhere }
 pre { padding: .65rem; background: var(--panel-soft); border-radius: .35rem; max-height: 20rem; overflow: auto }

@@ -106,5 +106,5 @@ dd ul { margin: .2rem 0; padding-inline-start: 1.2rem }
 .originals code { font-size: .78rem }
 .filters { margin-top: .55rem }
 .filters label { display: grid; gap: .15rem }
-.warnings { padding-inline-start: 1.3rem; color: #ffd19c }
+.warnings { padding-inline-start: 1.3rem; color: var(--warning) }
 </style>

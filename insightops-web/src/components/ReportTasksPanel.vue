@@ -213,7 +213,7 @@ function buildName(id: string) {
 .task-panel :deep(.task-check) { display: flex; gap: .45rem; align-items: baseline }
 .task-panel :deep(.task-choices) { padding: .5rem; border: 1px solid var(--line); border-radius: .3rem }
 .task-source, .task-warning, .task-panel :deep(.task-warning), .task-result { padding: .55rem .8rem; border-inline-start: 2px solid var(--accent); background: var(--panel-soft) }
-.task-warning, .task-panel :deep(.task-warning) { border-color: var(--warning,#dfad62) }
+.task-warning, .task-panel :deep(.task-warning) { border-color: var(--warning) }
 .task-result { margin: .6rem 0 }
 .task-panel :deep(dl) { display: grid; grid-template-columns: minmax(4em,auto) 1fr; gap: .4rem .8rem }
 .task-panel :deep(dd), blockquote { white-space: pre-wrap; margin: 0 }

@@ -113,9 +113,9 @@ onMounted(load)
 .approval-card dl { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .approval-card dt { color: var(--muted); font-size: 13px; }
 .approval-card dd { margin: 4px 0 0; overflow-wrap: anywhere; }
-.approval-value { padding: 14px; border-radius: 10px; background: rgba(93, 210, 171, .07); white-space: pre-wrap; }
+.approval-value { padding: 14px; border-radius: 10px; background: rgba(53, 91, 184, .07); white-space: pre-wrap; }
 .approval-actions { display: flex; gap: 10px; }
 .approval-status { border: 1px solid var(--line); border-radius: 999px; padding: 7px 12px; white-space: nowrap; }
-.is-pending { color: #f5c66a; }.is-executed { color: #71ddb6; }.is-rejected,.is-failed,.is-expired { color: #ff8b91; }.is-compensated { color: #9bb5ff; }
+.is-pending { color: var(--warning); }.is-executed { color: var(--success); }.is-rejected,.is-failed,.is-expired { color: var(--danger); }.is-compensated { color: var(--accent); }
 @media (max-width: 900px) { .approval-card dl { grid-template-columns: 1fr 1fr; } }
 </style>

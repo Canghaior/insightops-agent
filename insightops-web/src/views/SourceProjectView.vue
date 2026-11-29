@@ -236,12 +236,14 @@ onUnmounted(() => { loadSequence++; entrySequence++; pending = undefined })
             placeholder="例如：待上架件数来自哪里？请给出文件、行号和取数条件。"
           />
         </label>
-        <details><summary>研究模型</summary><ResearchModelPicker v-model="modelChoice" :disabled="submitting" /></details>
         <p class="subtle">本次使用已保存的源码 v{{ detail.project.version }}，相关片段会提供给所选模型。</p>
         <p v-if="launchError" class="stream-error" role="alert">{{ launchError }}</p>
-        <button class="primary-button" type="submit" :disabled="submitting || !question.trim()">
-          {{ submitting ? '正在提交…' : '开始问答' }}
-        </button>
+        <div class="workspace-question-footer">
+          <ResearchModelPicker v-model="modelChoice" :disabled="submitting" />
+          <button class="primary-button" type="submit" :disabled="submitting || !question.trim()">
+            {{ submitting ? '正在提交…' : '开始问答' }}
+          </button>
+        </div>
       </form>
       <template v-else-if="tab === 'upgrade'">
         <SourceProjectUpgradeView
@@ -269,20 +271,21 @@ onUnmounted(() => { loadSequence++; entrySequence++; pending = undefined })
 
 <style scoped>
 .source-workspace { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
-.workspace-heading { margin: 0; gap: 14px; }
-.workspace-tabs { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; border-bottom: 1px solid var(--line); }
-.workspace-tabs a { color: var(--muted); text-decoration: none; padding: 11px 13px; border-bottom: 2px solid transparent; margin-bottom: -1px; }
-.workspace-tabs a:is(.active, :hover) { color: var(--text); }
-.workspace-tabs a.active { border-bottom-color: var(--accent); font-weight: 650; }
+.workspace-heading { margin: 0; align-items: center; flex-wrap: wrap; gap: 12px 16px; }
+.workspace-heading h2 { font-size: clamp(25px, 3vw, 34px); line-height: 1.2; }
+.workspace-heading p { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
+.workspace-tabs { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; padding: 5px; border: 1px solid var(--line); border-radius: 11px; background: var(--panel); }
+.workspace-tabs a { color: var(--muted); text-decoration: none; padding: 9px 12px; border-radius: 7px; white-space: nowrap; }
+.workspace-tabs a:hover { color: var(--text); background: var(--surface); }
+.workspace-tabs a.active { background: var(--accent-soft); color: var(--accent-strong); font-weight: 650; }
 .workspace-tabs a:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 4px; }
 .workspace-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
 .source-settings { padding: 16px 20px; display: grid; gap: 12px; }
 .source-settings .workspace-actions { justify-content: flex-start; }
-.workspace-form { display: grid; gap: 15px; padding: 22px; max-width: 860px; }
+.workspace-form { display: grid; gap: 15px; padding: clamp(16px, 3vw, 24px); max-width: 940px; }
 .workspace-form :is(h3, p) { margin: 0; }
 .workspace-form label { display: grid; gap: 8px; }
 .workspace-form textarea { min-width: 0; resize: vertical; border: 1px solid var(--line); border-radius: 8px; padding: 12px; background: var(--panel-soft); color: inherit; }
-.workspace-form summary { color: var(--muted); cursor: pointer; }
-.workspace-form details[open] summary { margin-bottom: 10px; }
+.workspace-question-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px 14px; flex-wrap: wrap; }
 .workspace-form button { justify-self: start; }
 </style>

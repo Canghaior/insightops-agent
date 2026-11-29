@@ -169,12 +169,12 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.canvas-shell{border:1px solid var(--line);border-radius:18px;padding:18px;margin-top:22px;background:rgba(255,255,255,.012)}
+.canvas-shell{border:1px solid var(--line);border-radius:18px;padding:18px;margin-top:22px;background:rgba(45, 68, 106, .012)}
 .canvas-shell>header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}.canvas-shell h3{margin:3px 0 0}
-.drag-canvas{position:relative;overflow:auto;min-width:650px;border:1px dashed rgba(99,214,181,.28);border-radius:15px;background-image:radial-gradient(rgba(99,214,181,.12) 1px,transparent 1px);background-size:16px 16px}
-.edge-layer{position:absolute;inset:0;overflow:visible;pointer-events:none}.edge-layer path{fill:none;stroke:rgba(99,214,181,.55);stroke-width:2}.edge-layer marker path{fill:var(--accent)}
-.canvas-node{position:absolute;left:0;top:0;width:210px;min-height:124px;padding:12px;border:1px solid rgba(99,214,181,.5);border-radius:14px;background:#10201f;box-shadow:0 12px 28px rgba(0,0,0,.24);display:grid;gap:6px;user-select:none}.canvas-node.mutating{border-color:#d99a5d;background:#211c17}.canvas-node code{color:var(--accent);overflow:hidden;text-overflow:ellipsis}.canvas-node small{color:var(--muted)}
+.drag-canvas{position:relative;overflow:auto;min-width:650px;border:1px dashed rgba(53, 91, 184, .28);border-radius:15px;background-image:radial-gradient(rgba(53, 91, 184, .12) 1px,transparent 1px);background-size:16px 16px}
+.edge-layer{position:absolute;inset:0;overflow:visible;pointer-events:none}.edge-layer path{fill:none;stroke:rgba(53, 91, 184, .55);stroke-width:2}.edge-layer marker path{fill:var(--accent)}
+.canvas-node{position:absolute;left:0;top:0;width:210px;min-height:124px;padding:12px;border:1px solid rgba(53, 91, 184, .5);border-radius:14px;background:var(--surface);box-shadow:0 12px 28px rgba(36, 57, 96, 0.13);display:grid;gap:6px;user-select:none}.canvas-node.mutating{border-color:var(--warning);background:var(--warning-soft)}.canvas-node code{color:var(--accent);overflow:hidden;text-overflow:ellipsis}.canvas-node small{color:var(--muted)}
 .drag-handle{display:flex;justify-content:space-between;align-items:center;cursor:grab;touch-action:none}.drag-handle:active{cursor:grabbing}.drag-handle span{color:var(--muted);font-size:18px}
-.dependency-row{display:flex;align-items:center;gap:5px;flex-wrap:wrap}.dependency-row button,.dependency-row select{font-size:10px;padding:4px 6px;border-radius:8px;background:rgba(99,214,181,.08);border:1px solid var(--line);color:var(--muted)}
+.dependency-row{display:flex;align-items:center;gap:5px;flex-wrap:wrap}.dependency-row button,.dependency-row select{font-size:10px;padding:4px 6px;border-radius:8px;background:rgba(53, 91, 184, .08);border:1px solid var(--line);color:var(--muted)}
 @media(max-width:800px){.canvas-shell{overflow-x:auto}.canvas-shell>header{align-items:flex-start;flex-direction:column}}
 </style>

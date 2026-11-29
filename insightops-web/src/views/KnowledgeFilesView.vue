@@ -193,8 +193,8 @@ onBeforeUnmount(() => { if (timer) globalThis.clearInterval(timer) })
 .upload-summary span { color:var(--muted); }
 .upload-summary strong { display:block; margin-top:8px; font-size:28px; }
 .upload-form { display:grid; grid-template-columns:1fr 1fr 2fr auto; gap:14px; align-items:end; margin-bottom:18px; }
-.upload-form label { display:grid; gap:7px; color:#b9c5c7; font-size:12px; }
-.upload-form select,.upload-form input { width:100%; padding:11px; color:#eef4f4; border:1px solid var(--line); border-radius:9px; background:#0d1315; }
+.upload-form label { display:grid; gap:7px; color:var(--muted); font-size:12px; }
+.upload-form select,.upload-form input { width:100%; padding:11px; color:var(--text); border:1px solid var(--line); border-radius:9px; background:var(--surface); }
 .upload-form .send-button { height:42px; padding:0 16px; border:0; border-radius:9px; }
 .upload-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
 .upload-card header,.upload-card footer,.upload-card dl div { display:flex; justify-content:space-between; gap:12px; align-items:center; }
@@ -205,8 +205,8 @@ onBeforeUnmount(() => { if (timer) globalThis.clearInterval(timer) })
 .upload-card footer { padding-top:14px; border-top:1px solid var(--line); }
 .upload-card footer div { display:flex; gap:8px; }
 .upload-card footer small { color:var(--muted); }
-.upload-progress { padding:10px; border-radius:8px; color:#91dccc; background:rgba(103,212,180,.07); overflow-wrap:anywhere; }
-.danger-button { color:#ffaaaa; border:1px solid rgba(255,120,120,.3); border-radius:9px; padding:9px 12px; background:rgba(145,42,42,.12); cursor:pointer; }
+.upload-progress { padding:10px; border-radius:8px; color:var(--accent); background:rgba(53, 91, 184, .07); overflow-wrap:anywhere; }
+.danger-button { color:var(--danger); border:1px solid rgba(255,120,120,.3); border-radius:9px; padding:9px 12px; background:rgba(145,42,42,.12); cursor:pointer; }
 @media(max-width:960px){.upload-form{grid-template-columns:1fr 1fr}.upload-file{grid-column:1/-1}.upload-grid{grid-template-columns:1fr}}
 @media(max-width:640px){.upload-summary,.upload-form{grid-template-columns:1fr}.upload-file{grid-column:auto}}
 </style>

@@ -97,5 +97,5 @@ onBeforeUnmount(() => {
 .directory-picker { position: relative; cursor: pointer; }
 .directory-picker input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .directory-picker:focus-within { outline: 2px solid var(--accent); outline-offset: 3px; }
-.source-update .source-error { color: var(--danger, #df7378); }
+.source-update .source-error { color: var(--danger); }
 </style>

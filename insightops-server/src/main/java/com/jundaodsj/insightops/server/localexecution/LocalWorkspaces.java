@@ -234,6 +234,10 @@ final class LocalWorkspaces {
         return git(repository, LocalProcess.ACTIVE, 500, "rev-parse", "--verify", commit + "^{tree}").text().strip();
     }
 
+    byte[] headFile(Path repository, String relativePath, int maxBytes) throws IOException {
+        return git(repository, LocalProcess.ACTIVE, maxBytes, "cat-file", "blob", "HEAD:" + relativePath).bytes();
+    }
+
     byte[] commitDiff(Path repository, String before, String after) throws IOException {
         return git(repository, LocalProcess.ACTIVE, MAX_ROUND_PATCH, "diff", "--no-ext-diff", "--no-textconv",
                 "--no-color", "--binary", "--full-index", before, after, "--", ".").bytes();

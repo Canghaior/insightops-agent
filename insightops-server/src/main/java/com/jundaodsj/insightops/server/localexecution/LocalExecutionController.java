@@ -34,6 +34,8 @@ class LocalExecutionController {
 
     LocalExecutionController(ObjectProvider<LocalEngineeringRuns> services) { this.services = services; }
 
+    record WorktreeApplicationRequest(String patchSha256) {}
+
     @GetMapping
     ApiResponse<LocalEngineeringRuns.Overview> overview(@PathVariable UUID reportId, @PathVariable UUID taskVersionId,
                                                         HttpServletRequest request) throws IOException {
@@ -114,6 +116,16 @@ class LocalExecutionController {
                                                               HttpServletRequest request) throws IOException {
         return response(request, require(request).confirmApplication(
                 CurrentAccount.actor(request), reportId, taskVersionId, runId, command));
+    }
+
+    @PostMapping("/runs/{runId}/worktree-application")
+    ApiResponse<LocalWorktreeApplication.Receipt> applyToWorktree(@PathVariable UUID reportId,
+                                                                 @PathVariable UUID taskVersionId,
+                                                                 @PathVariable UUID runId,
+                                                                 @RequestBody WorktreeApplicationRequest command,
+                                                                 HttpServletRequest request) throws IOException {
+        return response(request, require(request).applyToWorktree(
+                CurrentAccount.actor(request), reportId, taskVersionId, runId, command.patchSha256()));
     }
 
     @GetMapping("/runs/{runId}/evidence.zip")

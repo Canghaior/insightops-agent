@@ -12,6 +12,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Comparator;
@@ -31,6 +32,7 @@ final class LocalBranchChanges {
     record Preview(Plan plan, boolean testedTree, List<String> paths, String diff) {}
     record Command(UUID requestId, Plan plan) {}
     record Change(UUID id, Plan plan, String commit, State state, String message, Instant recordedAt) {}
+    record TestedFile(byte[] before, byte[] after) {}
 
     private final LocalWorkspaces workspaces;
     private final LocalRunArchive archive;
@@ -61,6 +63,20 @@ final class LocalBranchChanges {
     Preview preview(Run run, Selection selection) throws IOException {
         try (var scratch = new Scratch()) {
             return prepare(run, selection, null, scratch).preview();
+        }
+    }
+
+    TestedFile testedFile(Run run, String repository, String branch, String file, int maxBytes) throws IOException {
+        try (var scratch = new Scratch()) {
+            var prepared = prepare(run, new Selection(repository, branch, null), run.input().sourceRevision(), scratch);
+            if (!prepared.preview().testedTree() || !prepared.preview().paths().equals(List.of(file))) {
+                throw conflict("补丁须来自已通过测试的起点，且只修改已授权文件。");
+            }
+            var result = prepared.root().resolve(file);
+            if (!Files.isRegularFile(result, LinkOption.NOFOLLOW_LINKS) || Files.size(result) > maxBytes) {
+                throw conflict("工作区应用需要一个符合大小限制的常规文件。");
+            }
+            return new TestedFile(workspaces.headFile(prepared.root(), file, maxBytes), Files.readAllBytes(result));
         }
     }
 

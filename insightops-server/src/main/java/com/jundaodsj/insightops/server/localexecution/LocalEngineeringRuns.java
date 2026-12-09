@@ -62,6 +62,7 @@ final class LocalEngineeringRuns {
     private final LocalRunStore store;
     private final LocalRunArchive archive;
     private final LocalBranchChanges branchChanges;
+    private final LocalWorktreeApplication worktreeApplication;
     private final LocalBuildEvidence evidence;
     private final EngineeringTaskService tasks;
     private final EngineeringBaselineService baselines;
@@ -85,6 +86,7 @@ final class LocalEngineeringRuns {
         this.runner = new LocalBuildRunner(config, workspaces, json);
         this.archive = new LocalRunArchive(workspaces.data(), json);
         this.branchChanges = new LocalBranchChanges(workspaces, archive, store, json);
+        this.worktreeApplication = new LocalWorktreeApplication(workspaces.data(), branchChanges, store, json);
         this.store = store;
         this.evidence = evidence;
         this.tasks = tasks;
@@ -286,6 +288,11 @@ final class LocalEngineeringRuns {
     LocalBranchChanges.Change confirmApplication(ActorContext actor, UUID report, UUID task, UUID runId,
                                                    LocalBranchChanges.Command command) throws IOException {
         return branchChanges.confirm(lookup(actor, report, task, runId), command);
+    }
+
+    LocalWorktreeApplication.Receipt applyToWorktree(ActorContext actor, UUID report, UUID task, UUID runId,
+                                                     String patchSha256) throws IOException {
+        return worktreeApplication.apply(lookup(actor, report, task, runId), patchSha256);
     }
 
     private Run lookup(ActorContext actor, UUID report, UUID task, UUID run) {

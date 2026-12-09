@@ -1,12 +1,16 @@
 package com.jundaodsj.insightops.server.localexecution;
 
 import com.jundaodsj.insightops.businesssystem.application.MavenPomFacts;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.DosFileAttributeView;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
@@ -19,6 +23,7 @@ import java.util.UUID;
 import java.util.function.BooleanSupplier;
 
 final class LocalWorkspaces {
+    private static final Logger LOG = LoggerFactory.getLogger(LocalWorkspaces.class);
     static final int MAX_PATCH = 1024 * 1024;
     static final int MAX_ROUND_PATCH = 2 * MAX_PATCH;
     static final int MAX_FILES = 6000;
@@ -29,6 +34,7 @@ final class LocalWorkspaces {
 
     record Workspace(String id, String revision, List<LocalToolchain> toolchains) {}
     record Branch(String name, String revision, boolean checkedOut) {}
+    record TextChange(String path, byte[] before, byte[] after) {}
 
     private final Path catalog;
     private final UUID legacyWorkspaceId;
@@ -56,6 +62,57 @@ final class LocalWorkspaces {
 
     Path data() { return data; }
     Path mavenRepository() { return mavenRepository; }
+
+    Scratch scratch() throws IOException {
+        return new Scratch(Files.createTempDirectory(data, "patch-preview-"));
+    }
+
+    record Scratch(Path directory) implements AutoCloseable {
+        @Override public void close() {
+            try {
+                if (!directory.toRealPath().equals(directory)) return;
+                try (var paths = Files.walk(directory)) {
+                    for (var path : paths.sorted(Comparator.reverseOrder()).toList()) remove(path);
+                }
+            } catch (IOException e) {
+                LOG.warn("Unable to remove temporary patch preview {}", directory.getFileName());
+            }
+        }
+
+        private static void remove(Path path) throws IOException {
+            try {
+                Files.deleteIfExists(path);
+            } catch (AccessDeniedException e) {
+                var dos = Files.getFileAttributeView(path, DosFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+                if (dos == null || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) ||
+                        !path.toRealPath().equals(path) || !dos.readAttributes().isReadOnly()) throw e;
+                // Git marks loose objects read-only on Windows.
+                dos.setReadOnly(false);
+                Files.delete(path);
+            }
+        }
+    }
+
+    Path originalDirectory(String value) throws IOException {
+        if (value == null || value.isBlank() || value.length() > 1024) {
+            throw new IllegalArgumentException("请输入原项目 Git 根目录的本机绝对路径。");
+        }
+        var root = Path.of(value.strip());
+        if (!root.isAbsolute() || !root.equals(root.normalize()) || root.toString().startsWith("\\\\")) {
+            throw new IllegalArgumentException("请输入原项目 Git 根目录的本机绝对路径。");
+        }
+        if (!gitDirectory(root) || !root.toRealPath().equals(root) ||
+                !root.resolve(".git").toRealPath().equals(root.resolve(".git")) ||
+                !Files.isRegularFile(root.resolve(".git/HEAD"), LinkOption.NOFOLLOW_LINKS)) {
+            throw new IllegalArgumentException("请选择原项目的 Git 根目录。目录及其 Git 元数据须位于本机常规路径。");
+        }
+        for (Path managed : List.of(data, catalog, mavenRepository)) {
+            if (root.startsWith(managed) || managed.startsWith(root)) {
+                throw new IllegalArgumentException("原项目目录须独立于 InsightOps 的登记仓库、运行数据和缓存。");
+            }
+        }
+        return root.toRealPath();
+    }
 
     List<Workspace> list(UUID tenant) throws IOException {
         List<Workspace> workspaces = new ArrayList<>();
@@ -222,6 +279,30 @@ final class LocalWorkspaces {
         return names.isEmpty() ? List.of() : List.of(names.split("\0"));
     }
 
+    List<TextChange> stagedTextChanges(Path root) throws IOException {
+        String raw = git(root, LocalProcess.ACTIVE, MAX_PATCH, "diff", "--cached", "--raw", "--no-renames",
+                "--no-abbrev", "-z", "HEAD", "--", ".").text();
+        if (raw.isEmpty()) return List.of();
+        var fields = raw.split("\0");
+        var changes = new ArrayList<TextChange>();
+        for (int i = 0; i < fields.length; i += 2) {
+            var header = fields[i].split(" ");
+            boolean added = header[4].equals("A") && header[1].equals("100644");
+            boolean modified = header[4].equals("M") && header[0].equals(":" + header[1]);
+            if (!added && !modified) {
+                throw new IllegalArgumentException("原目录应用支持修改或新增常规文本文件。");
+            }
+            String path = LocalRepositoryFiles.editablePath(fields[i + 1]);
+            changes.add(new TextChange(path, added ? null : readEditBlob(root, header[2]), readEditBlob(root, header[3])));
+        }
+        return List.copyOf(changes);
+    }
+
+    private byte[] readEditBlob(Path root, String object) throws IOException {
+        if (!object.matches(REVISION)) throw new IOException("补丁文件的 Git 对象无效。");
+        return git(root, LocalProcess.ACTIVE, LocalRepositoryFiles.MAX_EDIT_BYTES, "cat-file", "blob", object).bytes();
+    }
+
     List<Branch> branches(Path repository) throws IOException {
         var format = "%(refname:strip=2)%00%(objectname)%00%(if)%(worktreepath)%(then)yes%(else)no%(end)";
         var refs = git(repository, LocalProcess.ACTIVE, MAX_PATCH, "for-each-ref",
@@ -316,7 +397,7 @@ final class LocalWorkspaces {
 
     Path registered(UUID tenant, String id) throws IOException {
         Path allowed = catalogFor(tenant);
-        if (id == null || !id.matches(WORKSPACE_ID) || !gitDirectory(allowed.resolve(id))) {
+        if (!validWorkspaceId(id) || !gitDirectory(allowed.resolve(id))) {
             throw new IllegalArgumentException("请选择本机已登记的独立 Git 仓库。");
         }
         var root = allowed.resolve(id);
@@ -325,6 +406,8 @@ final class LocalWorkspaces {
         }
         return root;
     }
+
+    static boolean validWorkspaceId(String id) { return id != null && id.matches(WORKSPACE_ID); }
 
     private static boolean gitDirectory(Path root) {
         return Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS) &&

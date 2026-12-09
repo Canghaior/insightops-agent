@@ -2,10 +2,7 @@ package com.jundaodsj.insightops.server.localexecution;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jundaodsj.insightops.server.localexecution.LocalRunStore.Run;
-import com.jundaodsj.insightops.server.localexecution.LocalRunStore.Status;
 import com.jundaodsj.insightops.server.localexecution.LocalWorkspaces.Branch;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -15,14 +12,11 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.time.Instant;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.UUID;
 
 final class LocalBranchChanges {
-    private static final Logger LOG = LoggerFactory.getLogger(LocalBranchChanges.class);
-
     enum State { PENDING, COMMITTED, REJECTED }
 
     record Selection(String repository, String branch, UUID rollbackOf) {}
@@ -61,13 +55,13 @@ final class LocalBranchChanges {
     }
 
     Preview preview(Run run, Selection selection) throws IOException {
-        try (var scratch = new Scratch()) {
+        try (var scratch = workspaces.scratch()) {
             return prepare(run, selection, null, scratch).preview();
         }
     }
 
     TestedFile testedFile(Run run, String repository, String branch, String file, int maxBytes) throws IOException {
-        try (var scratch = new Scratch()) {
+        try (var scratch = workspaces.scratch()) {
             var prepared = prepare(run, new Selection(repository, branch, null), run.input().sourceRevision(), scratch);
             if (!prepared.preview().testedTree() || !prepared.preview().paths().equals(List.of(file))) {
                 throw conflict("补丁须来自已通过测试的起点，且只修改已授权文件。");
@@ -91,7 +85,7 @@ final class LocalBranchChanges {
         }
 
         var plan = command.plan();
-        try (var scratch = new Scratch()) {
+        try (var scratch = workspaces.scratch()) {
             var prepared = prepare(run, plan.selection(), plan.revision(), scratch);
             if (!prepared.preview().plan().equals(plan)) {
                 throw conflict("补丁或目标分支已变更，请重新预览。");
@@ -111,7 +105,7 @@ final class LocalBranchChanges {
         }
     }
 
-    private Prepared prepare(Run run, Selection selection, String expected, Scratch scratch) throws IOException {
+    private Prepared prepare(Run run, Selection selection, String expected, LocalWorkspaces.Scratch scratch) throws IOException {
         if (selection == null || selection.branch() == null || selection.branch().isBlank()) {
             throw new IllegalArgumentException("请选择本机仓库和 Git 分支。");
         }
@@ -132,11 +126,7 @@ final class LocalBranchChanges {
             }
             bytes = workspaces.commitDiff(target, applied.plan().revision(), applied.commit());
         } else {
-            if (run.status() != Status.SUCCEEDED || run.verificationId() == null || run.patchSha256() == null ||
-                    !store.passedCandidate(run.id(), run.patchSha256())) {
-                throw conflict("请先在试改中取得该累计补丁的通过结果。");
-            }
-            bytes = archive.patch(run);
+            bytes = archive.testedPatch(run, store);
             String original;
             try {
                 original = workspaces.tree(target, run.input().sourceRevision());
@@ -147,7 +137,7 @@ final class LocalBranchChanges {
         }
         if (bytes.length == 0) throw conflict("当前没有可提交的文件改动。");
 
-        var root = workspaces.checkout(target, branch.revision(), scratch.directory.resolve("repo"), LocalProcess.ACTIVE);
+        var root = workspaces.checkout(target, branch.revision(), scratch.directory().resolve("repo"), LocalProcess.ACTIVE);
         String tree;
         try {
             tree = workspaces.applyPatch(root, bytes, reverse, LocalProcess.ACTIVE);
@@ -206,23 +196,4 @@ final class LocalBranchChanges {
 
     private record Prepared(Path root, Path repository, Branch branch, Preview preview) {}
 
-    private final class Scratch implements AutoCloseable {
-        private final Path directory;
-
-        private Scratch() throws IOException {
-            directory = Files.createTempDirectory(workspaces.data(), "branch-change-");
-        }
-
-        @Override
-        public void close() {
-            try {
-                if (!directory.toRealPath().equals(directory) || !directory.getParent().equals(workspaces.data())) return;
-                try (var paths = Files.walk(directory)) {
-                    for (var path : paths.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
-                }
-            } catch (IOException e) {
-                LOG.warn("Unable to remove temporary Git branch preview {}", directory.getFileName());
-            }
-        }
-    }
 }

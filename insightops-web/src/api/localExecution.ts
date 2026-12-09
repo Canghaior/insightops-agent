@@ -62,6 +62,26 @@ export interface GitChange {
   recordedAt: string
 }
 
+export interface WorktreeReceipt {
+  previewId: string
+  directory: string
+  changedPaths: string[]
+  recordedAt: string
+}
+
+export interface WorktreeSettings {
+  target: { id: string; directory: string } | null
+  canSetTarget: boolean
+  lastApplication: WorktreeReceipt | null
+}
+
+export interface WorktreePreview {
+  previewId: string
+  directory: string
+  files: { path: string; added: boolean; pending: boolean }[]
+  diff: string
+}
+
 export interface RegressionComparison {
   baselineExecuted: number
   baselinePassingOnCandidate: number
@@ -123,4 +143,22 @@ export async function previewGitChange(report: string, task: string, id: string,
 export async function confirmGitChange(report: string, task: string, id: string, requestId: string, plan: GitPlan) {
   return (await apiClient.post<{ data: GitChange }>(`${runPath(report, task, id)}/applications`,
     { requestId, plan }, { timeout: 120_000 })).data.data
+}
+
+export async function fetchWorktreeSettings(report: string, task: string, id: string) {
+  return (await apiClient.get<{ data: WorktreeSettings }>(runPath(report, task, id) + '/worktree-target')).data.data
+}
+
+export async function setWorktreeTarget(report: string, task: string, id: string, directory: string | null) {
+  return (await apiClient.put<{ data: WorktreeSettings }>(runPath(report, task, id) + '/worktree-target', { directory })).data.data
+}
+
+export async function previewWorktreeChange(report: string, task: string, id: string) {
+  return (await apiClient.post<{ data: WorktreePreview }>(runPath(report, task, id) + '/worktree-applications/preview',
+    undefined, { timeout: 90_000 })).data.data
+}
+
+export async function confirmWorktreeChange(report: string, task: string, id: string, previewId: string) {
+  return (await apiClient.post<{ data: WorktreeReceipt }>(runPath(report, task, id) + '/worktree-applications',
+    { previewId }, { timeout: 120_000 })).data.data
 }

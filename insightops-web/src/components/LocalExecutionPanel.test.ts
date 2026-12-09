@@ -54,6 +54,50 @@ it('leaves textual scope for confirmation, and old runs keep their original evid
   expect(host.querySelectorAll('textarea')[1]!.value).toBe('')
   expect(host.textContent).toContain('冻结任务范围未列出具体路径')
   expect(host.querySelector('[aria-label="回归用例对照"]')).toBeNull()
+  expect(host.querySelector('[aria-label="原目录应用"]')).toBeNull()
+})
+
+it('uses a verified run to preview the associated original directory before enabling writes', async () => {
+  const tested = { ...run, verificationId: 'verified', patchSha256: 'd'.repeat(64) }
+  const target = { id: 'target', directory: 'D:\\my-project' }
+  const previewId = 'preview-id'
+  const changes: { method?: string; body: unknown }[] = []
+  const passed = { sequence: 1, type: 'BUILD', message: '候选', details: {
+    build: 'candidate-1', passed: true, sourcePatchSha256: tested.patchSha256,
+  } }
+  apiClient.defaults.adapter = async config => {
+    const url = config.url ?? ''
+    let data: unknown
+    if (url.endsWith('/local-execution')) {
+      data = { enabled: true, taskReady: true, workspaces: [], models: [], runs: [tested] }
+    } else if (url.endsWith('/worktree-target')) {
+      if (config.method === 'put') changes.push({ method: config.method, body: JSON.parse(config.data) })
+      data = { target: config.method === 'put' ? target : null, canSetTarget: true, lastApplication: null }
+    } else if (url.endsWith('/worktree-applications/preview')) {
+      data = { previewId, directory: target.directory, files: [{ path: 'src/price.py', added: false, pending: true }],
+        diff: '+improved' }
+    } else if (url.endsWith('/worktree-applications')) {
+      changes.push({ method: config.method, body: JSON.parse(config.data) })
+      data = { previewId, directory: target.directory, changedPaths: ['src/price.py'], recordedAt: time }
+    } else if (url.endsWith('/applications')) data = []
+    else data = { run: tested, events: [passed] }
+    return { config, data: { data }, headers: {}, status: 200, statusText: 'OK' }
+  }
+  await open('src/main/')
+  const panel = host.querySelector('[aria-label="原目录应用"]')!
+  const button = (label: string) => [...panel.querySelectorAll('button')].find(item => item.textContent?.trim() === label)
+  button('应用到原目录')!.click(); await settle()
+  expect(button('确认写入原目录')).toBeUndefined()
+  const directory = panel.querySelector('input')!
+  directory.value = target.directory; directory.dispatchEvent(new Event('input')); await nextTick()
+  panel.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true })); await settle()
+  expect(changes).toEqual([{ method: 'put', body: { directory: target.directory } }])
+  expect(button('确认写入原目录')).toBeUndefined()
+  button('预览原目录改动')!.click(); await settle()
+  expect(panel.querySelector('[aria-label="原目录改动预览"]')?.textContent).toContain('src/price.py')
+  button('确认写入原目录')!.click(); await settle()
+  expect(changes.at(-1)).toEqual({ method: 'post', body: { previewId } })
+  expect(panel.querySelector('[role=status]')?.textContent).toContain('已写入原项目')
 })
 
 it('renders new test discrimination separately from original coverage and shows the executed command', async () => {

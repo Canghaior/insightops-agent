@@ -4,6 +4,7 @@ import type { RouteLocationRaw } from 'vue-router'
 import { displayTime, evidenceError } from '@/api/buildEvidence'
 import type { TaskFields } from '@/api/reportTasks'
 import LocalGitApplication from './LocalGitApplication.vue'
+import LocalWorktreeApplication from './LocalWorktreeApplication.vue'
 import { cancelLocalExecution, continueLocalExecution, fetchLocalEvidence, fetchLocalExecution, fetchLocalPatch, localExecutionOverview,
   startLocalExecution, type LocalExecutionDetail, type LocalOverview, type LocalRun, type LocalRunEvent,
   type LocalRunStatus, type LocalToolchain, type RegressionComparison } from '@/api/localExecution'
@@ -330,6 +331,13 @@ function written(event: LocalRunEvent) {
         <a v-else-if="current.run.verificationId" :href="'#verification-' + current.run.verificationId">查看关联验证</a>
       </div>
       <pre v-if="patch" :aria-label="patch.title">{{ patch.content || '没有文件改动。' }}</pre>
+      <LocalWorktreeApplication
+        v-if="testedCandidate"
+        :key="'worktree-' + current.run.id"
+        :report-id="reportId"
+        :task-version-id="taskVersionId"
+        :run-id="current.run.id"
+      />
       <LocalGitApplication v-if="testedCandidate" :key="current.run.id" :report-id="reportId"
         :task-version-id="taskVersionId" :run-id="current.run.id" :repositories="overview.workspaces"
         :test-toolchain="toolchainLabels[current.run.input.buildPlan?.toolchain ?? 'MAVEN']"

@@ -63,6 +63,7 @@ final class LocalEngineeringRuns {
     private final LocalRunArchive archive;
     private final LocalBranchChanges branchChanges;
     private final LocalWorktreeApplication worktreeApplication;
+    private final LocalWorktreeChanges worktreeChanges;
     private final LocalBuildEvidence evidence;
     private final EngineeringTaskService tasks;
     private final EngineeringBaselineService baselines;
@@ -87,6 +88,7 @@ final class LocalEngineeringRuns {
         this.archive = new LocalRunArchive(workspaces.data(), json);
         this.branchChanges = new LocalBranchChanges(workspaces, archive, store, json);
         this.worktreeApplication = new LocalWorktreeApplication(workspaces.data(), branchChanges, store, json);
+        this.worktreeChanges = new LocalWorktreeChanges(workspaces, archive, store, json);
         this.store = store;
         this.evidence = evidence;
         this.tasks = tasks;
@@ -293,6 +295,25 @@ final class LocalEngineeringRuns {
     LocalWorktreeApplication.Receipt applyToWorktree(ActorContext actor, UUID report, UUID task, UUID runId,
                                                      String patchSha256) throws IOException {
         return worktreeApplication.apply(lookup(actor, report, task, runId), patchSha256);
+    }
+
+    LocalWorktreeChanges.Settings worktreeSettings(ActorContext actor, UUID report, UUID task, UUID runId,
+                                                   boolean canSetTarget) throws IOException {
+        return worktreeChanges.settings(lookup(actor, report, task, runId), canSetTarget);
+    }
+
+    LocalWorktreeChanges.Settings setWorktreeTarget(ActorContext actor, UUID report, UUID task, UUID runId,
+                                                    LocalWorktreeChanges.TargetCommand target) throws IOException {
+        return worktreeChanges.setTarget(lookup(actor, report, task, runId), target);
+    }
+
+    LocalWorktreeChanges.Preview previewWorktree(ActorContext actor, UUID report, UUID task, UUID runId) throws IOException {
+        return worktreeChanges.preview(lookup(actor, report, task, runId));
+    }
+
+    LocalWorktreeChanges.Receipt confirmWorktree(ActorContext actor, UUID report, UUID task, UUID runId,
+                                                  LocalWorktreeChanges.Command command) throws IOException {
+        return worktreeChanges.confirm(lookup(actor, report, task, runId), command);
     }
 
     private Run lookup(ActorContext actor, UUID report, UUID task, UUID run) {

@@ -137,6 +137,14 @@ final class LocalRunStore {
         return events(id, " AND event_type IN ('GIT_CHANGE_PLANNED','GIT_CHANGE_FINISHED')");
     }
 
+    <T> Optional<T> worktreeRecord(UUID run, String type, UUID preview, Class<T> result) {
+        String filter = preview == null ? "" : " AND details->>'previewId' = :preview";
+        var query = jdbc.sql("SELECT details FROM local_engineering_event WHERE run_id = :run AND event_type = :type" +
+                filter + " ORDER BY sequence DESC LIMIT 1").param("run", run).param("type", type);
+        if (preview != null) query.param("preview", preview.toString());
+        return query.query((row, index) -> read(row.getString("details"), result)).optional();
+    }
+
     boolean passedCandidate(UUID id, String sha) {
         return jdbc.sql("""
                 SELECT EXISTS (SELECT 1 FROM local_engineering_event

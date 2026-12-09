@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -128,6 +129,41 @@ class LocalExecutionController {
                 CurrentAccount.actor(request), reportId, taskVersionId, runId, command.patchSha256()));
     }
 
+    @GetMapping("/runs/{runId}/worktree-target")
+    ApiResponse<LocalWorktreeChanges.Settings> worktreeSettings(@PathVariable UUID reportId, @PathVariable UUID taskVersionId,
+                                                               @PathVariable UUID runId, HttpServletRequest request)
+            throws IOException {
+        return response(request, require(request).worktreeSettings(
+                CurrentAccount.actor(request), reportId, taskVersionId, runId, systemAdmin(request)));
+    }
+
+    @PutMapping("/runs/{runId}/worktree-target")
+    ApiResponse<LocalWorktreeChanges.Settings> setWorktreeTarget(@PathVariable UUID reportId, @PathVariable UUID taskVersionId,
+                                                                @PathVariable UUID runId,
+                                                                @RequestBody LocalWorktreeChanges.TargetCommand target,
+                                                                HttpServletRequest request) throws IOException {
+        var service = require(request);
+        if (!systemAdmin(request)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "请由 InsightOps 系统管理员关联或更换原项目目录。");
+        }
+        return response(request, service.setWorktreeTarget(CurrentAccount.actor(request), reportId, taskVersionId, runId, target));
+    }
+
+    @PostMapping("/runs/{runId}/worktree-applications/preview")
+    ApiResponse<LocalWorktreeChanges.Preview> previewWorktree(@PathVariable UUID reportId, @PathVariable UUID taskVersionId,
+                                                            @PathVariable UUID runId, HttpServletRequest request) throws IOException {
+        return response(request, require(request).previewWorktree(CurrentAccount.actor(request), reportId, taskVersionId, runId));
+    }
+
+    @PostMapping("/runs/{runId}/worktree-applications")
+    ApiResponse<LocalWorktreeChanges.Receipt> confirmWorktree(@PathVariable UUID reportId, @PathVariable UUID taskVersionId,
+                                                            @PathVariable UUID runId,
+                                                            @RequestBody LocalWorktreeChanges.Command command,
+                                                            HttpServletRequest request) throws IOException {
+        return response(request, require(request).confirmWorktree(
+                CurrentAccount.actor(request), reportId, taskVersionId, runId, command));
+    }
+
     @GetMapping("/runs/{runId}/evidence.zip")
     ResponseEntity<byte[]> evidence(@PathVariable UUID reportId, @PathVariable UUID taskVersionId, @PathVariable UUID runId,
                                     HttpServletRequest request) throws IOException {
@@ -162,8 +198,11 @@ class LocalExecutionController {
     }
 
     private static boolean operator(HttpServletRequest request) {
-        var account = CurrentAccount.account(request);
-        return "OWNER".equals(account.role()) || "SYSTEM_ADMIN".equals(account.systemRole());
+        return "OWNER".equals(CurrentAccount.account(request).role()) || systemAdmin(request);
+    }
+
+    private static boolean systemAdmin(HttpServletRequest request) {
+        return "SYSTEM_ADMIN".equals(CurrentAccount.account(request).systemRole());
     }
 
     private static <T> ApiResponse<T> response(HttpServletRequest request, T data) {

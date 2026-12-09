@@ -1,6 +1,8 @@
 package com.jundaodsj.insightops.server.localexecution;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -37,6 +39,14 @@ final class LocalRunArchive {
     byte[] patch(LocalRunStore.Run run) throws IOException {
         if (run.patchSha256() == null) return new byte[0];
         return verifiedPatch(run.id(), "changes.patch", run.patchSha256(), LocalWorkspaces.MAX_PATCH);
+    }
+
+    byte[] testedPatch(LocalRunStore.Run run, LocalRunStore store) throws IOException {
+        if (run.status() != LocalRunStore.Status.SUCCEEDED || run.verificationId() == null || run.patchSha256() == null ||
+                !store.passedCandidate(run.id(), run.patchSha256())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "请先在试改中取得该累计补丁的通过结果。");
+        }
+        return patch(run);
     }
 
     byte[] roundPatch(UUID id, String sha) throws IOException {

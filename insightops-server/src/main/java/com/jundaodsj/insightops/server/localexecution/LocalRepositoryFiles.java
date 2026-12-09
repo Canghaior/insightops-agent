@@ -19,7 +19,7 @@ import java.util.Locale;
 import java.util.Set;
 
 final class LocalRepositoryFiles {
-    private static final int MAX_EDIT_BYTES = 64 * 1024;
+    static final int MAX_EDIT_BYTES = 64 * 1024;
     private static final int MAX_READ_BYTES = 256 * 1024;
     private static final int MAX_EXCERPT = 10_000;
     private static final int MAX_MATCHES = 24;
@@ -177,8 +177,7 @@ final class LocalRepositoryFiles {
     }
 
     private Change validatedEdit(Edit edit) throws IOException {
-        String name = relative(edit.path(), false);
-        requireTextFile(name);
+        String name = editablePath(edit.path());
         if (!writable(name)) throw new IllegalArgumentException("该文件不在本次任务授权的写入范围。");
         var file = resolved(name);
         String expectedHash = edit.expectedSha256();
@@ -306,6 +305,12 @@ final class LocalRepositoryFiles {
     }
 
     private String name(Path file) { return root.relativize(file).toString().replace('\\', '/'); }
+
+    static String editablePath(String value) {
+        String name = relative(value, false);
+        requireTextFile(name);
+        return name;
+    }
 
     private static String relative(String value, boolean directory) {
         if (directory && ("".equals(value) || ".".equals(value))) return "";

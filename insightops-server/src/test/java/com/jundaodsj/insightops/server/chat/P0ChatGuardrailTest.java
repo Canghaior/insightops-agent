@@ -159,4 +159,13 @@ class P0ChatGuardrailTest {
                     .isEqualTo("OUTPUT_SOURCE_NOT_ALLOWED");
         }
     }
+
+    @Test
+    void upgradeEvidenceSeparatesUnknownFromExplicitExclusionAcrossAnswerSections() {
+        for (String prompt : List.of(guardrail.researchSystemPrompt(),
+                guardrail.researchSystemPrompt(Map.of("engineeringBaseline", Map.of()), () -> "", ""))) {
+            assertThat(prompt).contains("是否回移或合入未知", "只有来源明确排除回移", "禁止把未知改写为未回移、不包含或已包含",
+                    "摘要、结论、验证建议", "方括号编号", "业务测试情况未知", "未执行业务测试", "不能保证兼容");
+        }
+    }
 }

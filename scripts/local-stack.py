@@ -30,6 +30,38 @@ def stop(state):
     state.unlink()
 
 
+def check_model(env):
+    if env.get("INSIGHTOPS_LOCAL_EXECUTION_ENABLED", "false").lower() != "true":
+        return
+    if env.get("DEEPSEEK_ENABLED", "false").lower() == "true":
+        if env.get("DEEPSEEK_API_KEY", "").strip() and env.get("SPRING_AI_MODEL_CHAT") == "openai":
+            return
+    elif env.get("OPENAI_API_KEY", "").strip():
+        return
+    raise ValueError("Local execution needs a model gateway. Configure DEEPSEEK_ENABLED=true, "
+                     "DEEPSEEK_API_KEY and SPRING_AI_MODEL_CHAT=openai (compatible adapter), "
+                     "or use INSIGHTOPS_LOCAL_EXECUTION_ENABLED=false to browse reports.")
+
+
+def check_preview(frontend):
+    # Read live Vite locks only. Vite retains responsibility for stale locks and concurrent starts.
+    for lock in (frontend / "node_modules/.vite/lock").glob("*.json"):
+        try:
+            info = json.loads(lock.read_text(encoding="utf-8"))
+            if not isinstance(info, dict) or info.get("command") != "preview":
+                continue
+            if Path(info["root"]).resolve() != frontend.resolve():
+                continue
+            process = psutil.Process(int(info["pid"]))
+            arguments = process.cmdline()
+            if "preview" in arguments and any(Path(arg).name in ("vite", "vite.js") for arg in arguments):
+                raise RuntimeError(f"Vite preview already running (PID {process.pid}) in {frontend}. "
+                                   "Stop that instance using its private directory or use another checkout "
+                                   "with a separate node_modules directory.")
+        except (FileNotFoundError, KeyError, ValueError, TypeError, psutil.Error):
+            continue
+
+
 def start(directory, state):
     if state.exists():
         raise RuntimeError("Run stop with the same state directory first.")
@@ -52,6 +84,8 @@ def start(directory, state):
                IDENTITY_MAIL_ENABLED="false", MANAGEMENT_HEALTH_MAIL_ENABLED="false")
     # The browser build never needs backend credentials.
     frontend = ROOT / "insightops-web"
+    check_model(env)
+    check_preview(frontend)
     processes = []
 
     def launch(name, command, cwd, variables, port, check):

@@ -52,6 +52,22 @@ docker stop io-dev-gate
 
 本地执行默认关闭。配置见 .env.example 的 INSIGHTOPS_LOCAL_EXECUTION_*，三个目录使用互不嵌套的绝对路径。在仓库根目录配置项 WORKSPACES_ROOT 下按 工作区UUID/仓库标识 登记独立 Git 副本。Maven 离线依赖须匹配具体工程和 JDK。工具链可用 docker build -t io-tools -f infra/local-execution/Dockerfile . 构建并记录不可变镜像 ID。只对一次性仓库做写入验收。分支须未被检出，回滚后比对 tree。原目录写入须重新预览，单独备份暂存区和无关修改。
 
+### 并行实例和历史查阅（IQA-04、05）
+
+一套 Windows 本地服务独占一个已构建检出及其中的 insightops-web/node_modules。第二套须使用独立检出、依赖、私有配置、日志、端口、数据库、上传目录与工程目录，不能只换端口。启动器先检查本项目 Vite preview 的活动锁，Vite 仍会执行自身并发检查。使用以下只读命令定位，不删除锁或绕过检查。
+
+```powershell
+Get-ChildItem insightops-web/node_modules/.vite/lock -Filter '*.json' | ForEach-Object {
+    $info = Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json
+    $info | Select-Object command,root,pid
+    Get-Process -Id $info.pid -ErrorAction SilentlyContinue | Select-Object Id,ProcessName,StartTime
+}
+```
+
+只使用原实例私有目录和对应检出的停止命令，避免停止他人的进程。并发启动仍有竞态，后启动的一套可能在 Vite 检查后清理自身进程并退出。
+
+开启工程执行需要已配置的规划模型网关。缺模型时将 INSIGHTOPS_LOCAL_EXECUTION_ENABLED 和 DEEPSEEK_ENABLED 设为字符串 false，两个供应商的密钥均置空，SPRING_AI_MODEL_CHAT 设为 none，使用原身份密钥查阅已有报告。此模式关闭本地执行 API，包括工程历史补丁下载。需要复核工程补丁时，按下节配置模型后启用执行。读取历史不需要发起新模型任务。当前本机不启用 OpenAI。
+
 ## 当前本机模型配置与验收
 
 私有 local.json 的 env 中将 OPENAI_API_KEY 设为空字符串，配置 DEEPSEEK_API_KEY，DEEPSEEK_BASE_URL 指向 https://api.deepseek.com，DEEPSEEK_ENABLED 和 RAG_ENABLED 设为字符串 true。DEEPSEEK_CHAT_MODEL 填 deepseek-v4-pro，SPRING_AI_MODEL_CHAT 填 openai 以使用 Spring AI 的兼容协议适配器。检查 /api/v1/research-models 只列出 DeepSeek。原 20410 部署不随验收配置改变。

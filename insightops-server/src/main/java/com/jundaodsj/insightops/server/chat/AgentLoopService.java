@@ -159,6 +159,7 @@ public class AgentLoopService {
         int stepNo = 0;
         int executedNodes = 0;
         int planRevision = 0;
+        var duplicateRounds = new DuplicateRounds();
         int maxRounds = Math.max(1, Math.min(48, modelProperties.maxToolRounds()));
         AgentOrchestrationStore.RunLimits limits = limits();
         AgentCheckpointService.RecoveryState recovery = null;
@@ -180,7 +181,7 @@ public class AgentLoopService {
             if (recovery != null) {
                 checkpointService.linkResume(planHandle.planId(), recovery.checkpointId());
                 AgentCheckpointService.ResumeState resume = recovery.resumeState();
-                executedSignatures.addAll(resume.executedSignatures());
+                resume.executedSignatures().forEach(key -> executedSignatures.add(normalizeSignature(key, objectMapper)));
                 if (!resume.evidence().isEmpty() || !resume.sourceUrls().isEmpty() || !resume.citations().isEmpty()) {
                     request.scope().recordReuse(!request.scope().restricted());
                 }
@@ -201,7 +202,7 @@ public class AgentLoopService {
                 AgentCheckpointService.ResumeState resume = checkpointService.resume(
                         request.resumeCheckpointId(), request.workspaceId(), request.userId(), request.runId());
                 checkpointService.linkResume(planHandle.planId(), request.resumeCheckpointId());
-                executedSignatures.addAll(resume.executedSignatures());
+                resume.executedSignatures().forEach(key -> executedSignatures.add(normalizeSignature(key, objectMapper)));
                 if (!resume.evidence().isEmpty() || !resume.sourceUrls().isEmpty() || !resume.citations().isEmpty()) {
                     request.scope().recordReuse(!request.scope().restricted());
                 }
@@ -338,6 +339,11 @@ public class AgentLoopService {
                                 evidence, sourceUrls, citations, planningUsage, executedNodes,
                                 false, "COMPLETED");
                     }
+                    if (!budget.exhausted() && budget.exhaustionReason() == null
+                            && duplicateRounds.reached(round, graphResult.outcomes().stream()
+                                    .map(ConditionalGraphExecutionService.NodeOutcome::errorCode).toList())) {
+                        stopDuplicatePlanning(request, budget);
+                    }
                     if (budget.exhausted() || budget.exhaustionReason() != null) {
                         appendBudgetLimitation(evidence, budget.exhaustionReason());
                         return complete(request.runId(), planHandle, budget, listener,
@@ -404,7 +410,7 @@ public class AgentLoopService {
                 List<NodeOutcome> outcomes = new ArrayList<>();
                 List<NodeWork> executable = new ArrayList<>();
                 for (NodeWork item : work) {
-                    String signature = signature(item.call());
+                    String signature = signature(item.call(), objectMapper);
                     if (executedSignatures.contains(signature)) {
                         outcomes.add(skipped(item, "DUPLICATE_TOOL_CALL", listener));
                         continue;
@@ -457,6 +463,10 @@ public class AgentLoopService {
                     return complete(request.runId(), planHandle, budget, listener,
                             evidence, sourceUrls, citations, planningUsage, executedNodes,
                             false, "COMPLETED");
+                }
+                if (!budget.exhausted() && budget.exhaustionReason() == null
+                        && duplicateRounds.reached(round, outcomes.stream().map(NodeOutcome::errorCode).toList())) {
+                    stopDuplicatePlanning(request, budget);
                 }
                 if (budget.exhausted() || budget.exhaustionReason() != null) {
                     if (budget.exhaustionReason() == null) {
@@ -729,8 +739,26 @@ public class AgentLoopService {
                 .orElse("UNKNOWN");
     }
 
-    private static String signature(PlannedToolCall call) {
-        return call.name() + "\n" + call.argumentsJson();
+    static String signature(PlannedToolCall call, ObjectMapper mapper) {
+        return normalizeSignature(call.name() + "\n" + call.argumentsJson(), mapper);
+    }
+
+    // Older checkpoints retain the raw JSON. Keep the tool boundary and arrays intact.
+    static String normalizeSignature(String key, ObjectMapper mapper) {
+        int split = key.indexOf('\n');
+        if (split < 0 || key.length() - split - 1 > MAX_ARGUMENT_CHARACTERS) return key;
+        try {
+            Object args = mapper.readerFor(Object.class)
+                    .with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                    .with(com.fasterxml.jackson.databind.DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+                    .readValue(key.substring(split + 1));
+            if (!(args instanceof Map)) return key;
+            return key.substring(0, split + 1) + mapper.writer()
+                    .with(com.fasterxml.jackson.databind.SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)
+                    .writeValueAsString(args);
+        } catch (JsonProcessingException invalid) {
+            return key;
+        }
     }
 
     private String plannerPrompt(
@@ -951,6 +979,26 @@ public class AgentLoopService {
         catch (JsonProcessingException exception) {
             throw new AgentLoopException("AGENT_AUDIT_SERIALIZATION_FAILED", exception);
         }
+    }
+
+    /** Count whole rounds, never individual calls, retries, errors, or a branch skipped on its own. */
+    static final class DuplicateRounds {
+        private static final int LIMIT = 3;
+        private int last;
+        private int streak;
+
+        boolean reached(int round, List<String> reasons) {
+            boolean duplicatesOnly = reasons.contains("DUPLICATE_TOOL_CALL") && reasons.stream().allMatch(
+                    reason -> "DUPLICATE_TOOL_CALL".equals(reason) || "BRANCH_CONDITION_NOT_MATCHED".equals(reason));
+            if (!duplicatesOnly || round != last + 1) streak = 0;
+            last = round;
+            return duplicatesOnly && ++streak >= LIMIT;
+        }
+    }
+
+    private static void stopDuplicatePlanning(LoopRequest request, AgentRunExecutionBudget budget) {
+        budget.exhaust("DUPLICATE_PLANNING_LIMIT");
+        request.scope().recordPlanningStop(DuplicateRounds.LIMIT);
     }
 
     private static void appendBudgetLimitation(List<String> evidence, String reason) {

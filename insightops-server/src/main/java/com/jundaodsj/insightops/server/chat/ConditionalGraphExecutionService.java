@@ -99,7 +99,7 @@ public class ConditionalGraphExecutionService {
                             skipped.status(), skipped.errorCode()));
                     continue;
                 }
-                String signature = spec.toolName() + "\n" + spec.argumentsJson();
+                String signature = AgentLoopService.signature(call, objectMapper);
                 if (!executedSignatures.add(signature)) {
                     NodeOutcome skipped = skipped(work, "DUPLICATE_TOOL_CALL", listener);
                     outcomes.add(skipped);
@@ -119,8 +119,9 @@ public class ConditionalGraphExecutionService {
             List<NodeOutcome> waveOutcomes = executeWave(
                     request, executable, budget, listener, active);
             metrics.layer(executable.size(), Duration.between(startedAt, Instant.now()));
-            waveOutcomes.sort(Comparator.comparingInt(outcome -> outcome.node().position()));
-            for (NodeOutcome outcome : waveOutcomes) {
+            // An entirely skipped wave returns an immutable empty list.
+            for (NodeOutcome outcome : waveOutcomes.stream()
+                    .sorted(Comparator.comparingInt(item -> item.node().position())).toList()) {
                 outcomes.add(outcome);
                 statuses.put(outcome.node().id(), new ConditionalTaskGraph.NodeResult(
                         outcome.status(), outcome.errorCode()));

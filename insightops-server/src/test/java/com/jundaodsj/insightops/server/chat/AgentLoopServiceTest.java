@@ -209,6 +209,58 @@ class AgentLoopServiceTest {
         verify(planning).plan(any());
     }
 
+    @Test
+    void limitsOnlyConsecutiveRoundsWithoutAnyNewDispatch() {
+        var tracker = new AgentLoopService.DuplicateRounds();
+        String duplicate = "DUPLICATE_TOOL_CALL";
+        assertThat(tracker.reached(1, List.of(duplicate, duplicate, duplicate))).isFalse();
+        assertThat(tracker.reached(2, List.of(duplicate))).isFalse();
+        assertThat(tracker.reached(3, java.util.Arrays.asList(duplicate, null))).isFalse();
+        assertThat(tracker.reached(4, List.of(duplicate))).isFalse();
+        assertThat(tracker.reached(5, List.of(duplicate, "TOOL_TIMEOUT"))).isFalse();
+        assertThat(tracker.reached(6, List.of("BRANCH_CONDITION_NOT_MATCHED"))).isFalse();
+        assertThat(tracker.reached(7, List.of(duplicate))).isFalse();
+        assertThat(tracker.reached(8, List.of(duplicate))).isFalse();
+        assertThat(tracker.reached(10, List.of(duplicate))).isFalse();
+        assertThat(tracker.reached(11, List.of(duplicate, "BRANCH_CONDITION_NOT_MATCHED"))).isFalse();
+        assertThat(tracker.reached(12, List.of(duplicate))).isTrue();
+    }
+
+    @Test
+    void preservesPriorEvidenceAndUsageWithoutBillingForUnmadePlans() {
+        var planning = mock(AgentPlanningModelGateway.class);
+        var dispatcher = mock(AgentToolDispatcher.class);
+        var projects = mock(AdminProjectStore.class);
+        var call = new AgentPlanningModelGateway.PlannedToolCall("id", "test_search", "{}");
+        when(planning.plan(any())).thenReturn(plan("", List.of(call), new ModelUsage(4, 1, 5, null, null)));
+        when(dispatcher.execute(any(), anyString(), any(), any(), any())).thenReturn(
+                new AgentToolDispatcher.ExecutionResult(UUID.randomUUID(), "test_search", Map.of(), "prior",
+                        List.of("https://example.invalid/test"), List.of(), 1, null));
+        var service = service(planning, dispatcher, mock(AgentLoopAuditStore.class), projects, 24);
+        var input = request();
+        var result = service.run(input, mockListener(), () -> true);
+        verify(planning, times(4)).plan(any());
+        verify(dispatcher, times(1)).execute(any(), anyString(), any(), any(), any());
+        assertThat(result.budget().exhaustionReason()).isEqualTo("DUPLICATE_PLANNING_LIMIT");
+        assertThat(result.systemPromptAppendix()).contains("prior", "DUPLICATE_PLANNING_LIMIT");
+        assertThat(result.sourceUrls()).containsExactly("https://example.invalid/test");
+        assertThat(result.planningUsage().totalTokens()).isEqualTo(20);
+        assertThat(input.scope().receipt()).contains("连续 3 轮", "已停止");
+    }
+
+    @Test
+    void comparesLegacyAndGraphJsonWithoutReorderingArraysOrChangingText() {
+        var mapper = new ObjectMapper();
+        String old = "read\n{\"z\":[1, 2], \"a\":{\"y\":2,\"x\":\"a b\"}}";
+        var same = new AgentPlanningModelGateway.PlannedToolCall("new", "read",
+                "{\"a\":{\"x\":\"a b\",\"y\":2},\"z\":[1,2]}");
+        String key = AgentLoopService.signature(same, mapper);
+        assertThat(AgentLoopService.normalizeSignature(old, mapper)).isEqualTo(key);
+        assertThat(AgentLoopService.normalizeSignature(old.replace("a b", "ab"), mapper)).isNotEqualTo(key);
+        assertThat(AgentLoopService.normalizeSignature(old.replace("1, 2", "2, 1"), mapper)).isNotEqualTo(key);
+        assertThat(AgentLoopService.normalizeSignature("legacy:1", mapper)).isEqualTo("legacy:1");
+    }
+
     private static AgentLoopService service(
             AgentPlanningModelGateway planning,
             AgentToolDispatcher dispatcher,

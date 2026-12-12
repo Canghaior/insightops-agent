@@ -152,6 +152,10 @@ public final class ResearchScope {
         actions.add(label(name) + " " + (count == null ? "工具未成功，未取得可用结果" : "工具成功，可用结果 " + count + " 条"));
     }
 
+    synchronized void recordPlanningStop(int rounds) {
+        actions.add("连续 " + rounds + " 轮重复规划，没有新增工具执行或证据，已停止继续规划。结论仅限已取得的材料");
+    }
+
     public String guidance() {
         return switch (mode) {
             case PROVIDED -> "\n严格限于本次所给材料。不得查询知识库、项目、外部来源或调用其他数据工具。缺证请说明。";

@@ -885,6 +885,7 @@ insightops-agent/
 | IO-10 本机体验完善 | 工程验收完成，待用户体验 | 一键启动、首页已有案例入口、工程材料导入和旧记录核对 | 按现行范围文档中的功能优先级推进 |
 | IO-11 本地工程执行 | 已实跑 | 对金额规则执行模型选文件、生成补丁、运行 Maven 和交接 | 保留冻结任务作为可回读案例 |
 | IO-12 本地工程与发布验收 | 工程验收完成，待用户体验 | 两条入口、选择模块与材料、关键建议核对、分组改码、旧实现回放、制品冻结、迁移恢复及历史回读 | 本机体验与维护者反馈 |
+| JeeWMS 升级准备 | 待开发 | 已核对本机版本和首批官方资料入口 | 采集按版本标注的资料，验收升级评估命中，配套任务见 15.2 |
 
 ### 历史阶段进度
 
@@ -907,6 +908,56 @@ insightops-agent/
 - P2.4-C 已关闭，无代码级阻塞；两个生产验收导入版本保持 DRAFT 且未激活，仅作为审计证据。
 - 10 项目长期稳定性需要生产观察窗口和可审计的成功率样本。
 - Alertmanager 外发、异地备份和公开 SaaS 需要明确的外部服务、域名/邮箱及密钥授权；配置必须通过 GitHub Environment Secrets 或服务器受控环境注入。
+
+### 15.2 JeeWMS 升级准备待办
+
+2026-11-28 已在本机发布并验收 JeeWMS 的升级准备工作。试验选用 Spring MVC `4.1.5.RELEASE`、Hibernate ORM `4.1.12.Final` 和 MySQL Server `5.6.51`。这些历史版本用于验证版本检索和兼容性流程，正式升级目标另行确认。[JeeWMS 源码项目](http://127.0.0.1:20410/source-projects/0068a460-5805-4957-bb07-f4b869a0edba)
+
+| 组件 | 当前版本与依据 | 官方资料 |
+|---|---|---|
+| Spring MVC | `4.0.9.RELEASE`，由 JeeWMS 的 `pom.xml` 中 `spring.version` 及 `spring-webmvc` 依赖声明确认 | MVC、XML 配置及兼容性相关章节，精确版本发布公告。[Web MVC 参考文档](https://docs.spring.io/spring-framework/docs/4.0.9.RELEASE/spring-framework-reference/html/mvc.html) · [Spring Framework 发布公告](https://spring.io/blog/2014/12/30/spring-framework-4-1-4-4-0-9-3-2-13-released/) |
+| Hibernate ORM | `4.1.0.Final`，由 `hibernate.version` 及 `hibernate-core` 依赖声明确认 | 以该版本公告及发行包内文档为依据，在线 4.1 手册按页面标示版本记录为系列参考。[4.1.0 发布公告](https://in.relation.to/2012/02/09/hibernate-orm-410-release/) · [4.1.0.Final 发行包](https://sourceforge.net/projects/hibernate/files/hibernate4/4.1.0.Final/) · [4.1 系列参考手册](https://docs.hibernate.org/orm/4.1/manual/en-US/html_single/) |
+| MySQL Server | `5.6.42`，本机数据库握手返回此版本，且确认 JeeWMS 进程连接 `127.0.0.1:3306`。README 另写 5.7 | 5.6 手册中与 SQL 模式、字符集及升级有关的章节和 5.6.42 发布说明。手册标注系列版本，发布说明标注补丁版本。[MySQL 5.6 手册](https://downloads.mysql.com/docs/refman-5.6-en.pdf) · [5.6.42 发布说明所在文档](https://downloads.mysql.com/docs/mysql-5.6-relnotes-en.pdf) |
+| MySQL Connector/J | `5.1.27`，由 `pom.xml` 中的 `mysql.version` 及驱动依赖声明确认 | 补充驱动兼容性和 5.1.27 发布说明。[Connector/J 5.1 发布说明](https://downloads.mysql.com/docs/connector-j-5.1-relnotes-en.a4.pdf) |
+
+- [x] **补齐试验版本资料并发起升级评估。** 四个组件登记 13 个厂商来源、14 条带版本的资料，入库内容保留核对摘要、官方原文链接和章节或页码。三项评估各检索当前版和试验目标版。跨版本中间变更按报告的资料缺口保留。 [官方归档明细](<D:/AGENT-JUNDAO/local-validation/JeeWMS-upgrade-20261128/archive-verification.json>)
+- [x] **固化运行基线。** 复用版本 v1 的根 POM，保存 Maven 解析树、Maven 3.9.15、JDK 8u202、隔离复现的 Tomcat 7.0.47、Servlet API 3.0.1、实际 MySQL 5.6.42 和 Connector/J 5.1.27。JeeWMS 的编译目标为 Java 7。 [运行环境原件](<D:/AGENT-JUNDAO/local-validation/JeeWMS-upgrade-20261128/runtime-evidence.txt>)
+- [x] **从 JeeWMS 源码项目进入升级评估。** 浏览器已核对源码 v1 的 4,484 个文件、带入的运行基线、三个组件的版本选项、升级评估历史以及保存研究报告。重复工作沿用同一项目。 [升级评估历史](http://127.0.0.1:20410/business-systems/aa717098-1a31-4d82-98b0-e565e5f776d5#system-run-history)
+- [x] **建立升级前后对照。** MySQL 5.6.42 和 5.6.51 分别恢复同一份样例库，均有 239 张表及视图。Spring 4.1.5 的首次联合构建因 JeeWMS 使用 `CronTriggerBean` 失败。保留 Spring 4.0.9 后，原版与 Hibernate 4.1.12、MySQL 5.6.51 候选版均构建并启动，登录、收货、上架、出库下架及库存查询结果可比。 [构建失败记录](<D:/AGENT-JUNDAO/local-validation/JeeWMS-upgrade-20261128/wms-combined-spring-failure.log>) · [页面接口对照](<D:/AGENT-JUNDAO/local-validation/JeeWMS-upgrade-20261128/wms-http-regression.json>) · [仓库操作对照](<D:/AGENT-JUNDAO/local-validation/JeeWMS-upgrade-20261128/wms-warehouse-operations.json>)
+- [x] **修复整仓分析的批量读文件反馈。** 文件名错误时保留同批成功读取的文件，返回缺失项，识别同目录可能的版本化文件名。读到真实替代路径后可复核证据状态。 [JeeWMS 源码回归](http://127.0.0.1:20410/runs/691f754a-ff85-4653-a7f0-f308c5ec231d)
+
+三项评估的正文均引用了两个端点的官方发布说明。请求与实际响应模型均为 OpenAI `gpt-6.2-astra`。同批提交后的可见耗时依次为 Spring 59.9 秒、Hibernate 120.8 秒、MySQL 172.4 秒，含排队。三项各执行两次版本资料检索，单次工具耗时 7 至 33 毫秒。[Spring MVC 评估](http://127.0.0.1:20410/runs/23bb3692-9cec-427c-83d9-8fb1c25ed387) · [Hibernate 评估](http://127.0.0.1:20410/runs/4821c6b0-313a-440e-9585-30cf4739fe65) · [MySQL 评估](http://127.0.0.1:20410/runs/ae9805f8-41d7-4b49-8607-a82227f7205c) · [机器验收记录](<D:/AGENT-JUNDAO/local-validation/JeeWMS-upgrade-20261128/assessment-results.json>)
+
+Spring 评估已保存，可从报告中心打开，并导出 Markdown 和七页 A4 PDF。PDF 在本机能渲染，回退字体下拉丁字符间距有异常。部署到本机的提交为 `f68498e2f710`，数据库 V61。后端 505 项通过、1 项跳过，前端 148 项通过。 [已保存报告](http://127.0.0.1:20410/reports?reportId=049a3660-f6bb-4e3c-b615-ff3184d386cd) · [Markdown](<D:/AGENT-JUNDAO/local-validation/JeeWMS-upgrade-20261128/JeeWMS-Spring-MVC-upgrade.md>) · [部署回执](<D:/AGENT-JUNDAO/local-deployments/InsightOps/部署回执.json>)
+
+#### 维护团队模拟使用
+
+在 Chrome 从 JeeWMS 项目进入升级表单，基线已带入。三个框架可以切换到对应版本。历史能打开结果、查看来源，Spring 结果可在页面保存为研究报告。首次用户同时看到「源码项目」「我的项目」「研究」几个入口。项目页已经汇集任务与升级入口，升级表单仍有约 1.9 个视口高度，默认展示 Hibernate，当前版本和 Java 版本等待填写。来源区文案仍提示重新读取 Release，归档路径实际读取本机已保存的官方资料。
+
+| 优先级 | 体验问题 | 改进与验收 |
+|---|---|---|
+| P0 | 从已保存项目发起时仍需抄写运行环境和组件版本 | 显示由基线识别的组件、当前版本和 JDK，预填后保留修改入口。以现有 JeeWMS 项目为例，维护人员只需确认组件和目标版本便可启动。 |
+| P0 | 资料是否覆盖升级区间和业务是否跑过需要分别核对 | 报告首屏并列显示起点和终点出处、中间版本覆盖、业务回归状态和阻塞项。最近一次有效评估置于项目历史上方，保留过往运行。 |
+| P1 | 项目、外部技术跟踪、管理员功能容易混淆 | 「源码项目」内聚合新建任务、升级评估和全部项目历史。「我的项目」改为「关注的技术」，管理员集中维护官方资料和诊断。 |
+| P1 | 本机普通查询很快，深度评估等待较长 | 先展示检索到的版本资料，区分排队、资料查找和模型生成，离开页面后可在同一项目续看。同一版本对复用归档查询结果，并分别记录查询时间与总时间。 |
+
+本机各取 10 次项目详情、版本选项和基线详情请求，中位数为 6.6、6.1 和 8.1 毫秒。两套样例库的四个作业或查询列表各取六次请求，中位数跨列表为 18 至 25 毫秒。指标反映本机小样本服务响应。 [InsightOps 接口抽样](<D:/AGENT-JUNDAO/local-validation/JeeWMS-upgrade-20261128/insightops-response-times.json>)
+
+JeeWMS 作业页采用多级菜单和标签页，适合熟悉流程的操作员。首页「近七日下架数」实际选取最近七个有记录日期，旧样例跨 2020 至 2022 年，标题容易让人误解。建议在首页直接提供收货、上架、拣货和库存入口，给库存表固定关键列，保留最近一次筛选。两版都观察到收货明细新增 1 件后通知单已收计数未变化，出库下架后提交批量复核时进入「复核中」。 [出库复核记录](<D:/AGENT-JUNDAO/local-validation/JeeWMS-upgrade-20261128/wms-outbound-review.json>)
+
+#### 升级表单预填与报告首屏
+
+2026-11-28 在本机部署 `29a14b7373385`。从 JeeWMS 的源码项目进入升级评估，会读取 v1 运行基线。浏览器默认显示 Spring MVC `4.0.9.RELEASE` 和 JDK `1.8.0_202`，归档中唯一的后续版本 `4.1.5.RELEASE` 已选好。实际只点击一次「确认目标版本并运行」，评估在 48.1 秒完成。请求模型和响应标识均为 OpenAI `gpt-6.2-astra`。 [预填表单](http://127.0.0.1:20410/source-projects/0068a460-5805-4957-bb07-f4b869a0edba/upgrade) · [本次运行](http://127.0.0.1:20410/runs/87e79dde-6035-4c51-ab60-761ae1eb571f)
+
+报告首屏显示当前版和目标版的正文引用、与报告关联的构建结果和仓库回归用例。单独切换 Spring 到 4.1.5 的编译在 `DataBaseCronTriggerBean.java:8` 停止，目标 JAR 缺少 `CronTriggerBean`。原版与保留 Spring 的替代候选均通过构建，各有 15 项回归通过、1 项失败及 1 项跳过。失败项为收货通知已收计数对账，跳过项为最终出库确认。 [本次报告](http://127.0.0.1:20410/reports?reportId=105daa2c-6844-442b-a12a-fa19d221e0d6) · [验收记录](<D:/AGENT-JUNDAO/local-validation/JeeWMS-report-20261128/report-acceptance.json>) · [回归明细](<D:/AGENT-JUNDAO/local-validation/JeeWMS-report-20261128/warehouse-regression.json>)
+
+同范围复跑已在本机版本 `ef1eb7ebcdde` 验收。新评估再次引用 Spring 4.0.9 和 4.1.5 的官方发布说明。新报告自动显示同一基线、组件、版本范围和运行环境的三批历史验证，通过原报告继续下载构建日志和用例原件。52.3 秒完成，OpenAI 请求和响应标识均为 `gpt-6.2-astra`。[复跑报告](http://127.0.0.1:20410/reports?reportId=c1c97e1c-67d0-4340-9a0c-fd93c7048f97) · [原验证报告](http://127.0.0.1:20410/reports?reportId=105daa2c-6844-442b-a12a-fa19d221e0d6)
+
+#### 正式升级前仍需推进
+
+- [ ] 选择仍维护的目标版本并补齐中间版本、JDK、Tomcat、Quartz、JDBC 和 MySQL 迁移资料。先编写调度启动及触发测试，再处理 Spring 与 Quartz 的旧接口。
+- [ ] 按实际库的严格 SQL 模式及字符集重新跑一轮，补齐最终出库确认、收货计数对账、失败回滚和并发作业。当前隔离样例的服务端字符集为 utf8，实际本机库的服务端默认字符集为 latin1，样例库和生产准备需分别验收。
+- [ ] 用实际仓管、维护人员和评审人各完成一轮可用性测试，记录完成时间、错点和返工，再据此调整流程优先级。
 
 ---
 
@@ -1614,3 +1665,8 @@ insightops-agent/
 - [x] 对新报告的建议核对可关联工程行、引用原文和验证版本。Spring AI 的真实版本升级评估复核了错误版本、虚构摘录以及相同版本资料与建议无关的情况。
 - [x] 干净检出冻结制品。后端 488 项通过、1 项因缺独立评测输入跳过，前端 146 项通过。三镜像启动与恢复验证通过，两个本机入口已用真实账号完成重启回读。公开 Spring 任务、运行和结果包的内容已逐项核对。
 - 本轮条件为当前本机、已登记的单模块 Maven 项目和约定的执行范围。公开项目用于本地验证，维护者试点与市场验证仍待外部反馈。实际运行版本、验收原件与独立 HTTP 证据见[交付索引](../local-validation/IO-12/00-本地验收.md)。
+
+### 2026-11-28 / JeeWMS 升级准备登记
+
+- 核对了 JeeWMS 的依赖声明和本机连接的 MySQL 5.6.42，收录相关官方资料入口。README 的 MySQL 5.7 保留为文档中的环境说明。
+- 知识库采集、升级评估命中验收及配套开发已列入 15.2 待办。

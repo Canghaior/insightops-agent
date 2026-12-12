@@ -51,3 +51,11 @@ recovery-imports/
 .env.*
 !.env.example
 !.env.*.example
+
+# Personal source excerpts and local acceptance environments
+/insightops-web/1-Agent-LJW-frontend-config.txt.txt
+/.local-run/
+*.dump
+*.jfr
+hs_err_pid*
+**/coverage/

@@ -312,10 +312,12 @@ final class LocalRepositoryFiles {
         return name;
     }
 
+    static final String PATH_HINT = "只接受仓库相对路径。根目录用 . 或省略 directory，文件用 src/example.c。不要使用 /project、/ 或盘符。";
+
     private static String relative(String value, boolean directory) {
         if (directory && ("".equals(value) || ".".equals(value))) return "";
-        if (value == null || value.length() > 300 || value.isBlank() || value.indexOf('\\') >= 0 ||
-                value.indexOf(':') >= 0 || value.endsWith("/")) throw new IllegalArgumentException("请使用仓库内相对路径。");
+        if (value == null || value.startsWith("/") || value.length() > 300 || value.isBlank() || value.indexOf('\\') >= 0 ||
+                value.indexOf(':') >= 0 || value.endsWith("/")) throw new IllegalArgumentException(PATH_HINT);
         for (String part : value.split("/", -1)) {
             String lower = part.toLowerCase(Locale.ROOT);
             if (!part.matches("[\\p{L}\\p{N}_][\\p{L}\\p{N} _.()@+-]{0,119}") || part.endsWith(".") ||

@@ -22,7 +22,7 @@ final class LocalAgentTools {
     record Output(boolean ok, Object result, String error) {}
 
     private static final FunctionDefinition LIST = function("list_files",
-            "列出工程文件，可用 pathContains 过滤路径。结果截断时用 nextPage 继续。", """
+            "列出工程文件。根目录省略 directory 或填 .，其他目录只传仓库相对路径。可用 pathContains 过滤路径。结果截断时用 nextPage 继续。", """
             {"type":"object","properties":{"directory":{"type":"string"},"pathContains":{"type":"string"},
             "page":{"type":"integer"}},"additionalProperties":false}
             """);

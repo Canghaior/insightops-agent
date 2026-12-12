@@ -136,4 +136,40 @@ class LocalRepositoryFilesTest {
         assertThat(tools.call(new PlannedToolCall("call-3", "run_maven_tests", "{}"), true).result())
                 .isEqualTo(Map.of("called", true));
     }
+
+    @Test
+    void rejectsContainerPathsAndStopsEquivalentRetriesBeforeTheReadBudgetIsSpent() throws Exception {
+        var root = temporary.toRealPath();
+        Files.createDirectory(root.resolve("src"));
+        Files.writeString(root.resolve("src/meter.c"), "int main(void){return 0;}");
+        Files.writeString(root.resolve("CMakeLists.txt"), "project(meter)");
+        var files = new LocalRepositoryFiles(root, List.of("src/meter.c"), LocalToolchain.CMAKE);
+        var json = new ObjectMapper();
+        var tools = new LocalAgentTools(json, files, () -> null, LocalToolchain.CMAKE);
+        var errors = new java.util.ArrayList<LocalAgentTools.Output>();
+        int n = 0;
+        for (String filter : List.of("", "src", "meter", ".", "", "")) {
+            var args = new java.util.HashMap<String, String>();
+            args.put("directory", n == 5 ? "/" : "/project");
+            if (!filter.isEmpty()) args.put("pathContains", filter);
+            var result = tools.call(new PlannedToolCall("bad" + n++, "list_files", json.writeValueAsString(args)), false);
+            assertThat(result.ok()).isFalse();
+            assertThat(result.error()).contains("相对路径", "根目录用 .");
+            errors.add(result);
+        }
+        var retries = new LocalCodingAgent.PathRetries();
+        retries.observe(errors.getFirst());
+        assertThatThrownBy(() -> retries.observe(errors.get(1))).isInstanceOf(LocalCodingAgent.Halt.class);
+        for (String path : List.of("/project/src/meter.c", "../meter.c", "D:/meter.c", "\\\\host\\file.c")) {
+            assertThatThrownBy(() -> files.read(path, 1, 5)).isInstanceOf(IllegalArgumentException.class);
+        }
+        var corrected = new LocalCodingAgent.PathRetries();
+        corrected.observe(errors.getFirst());
+        var ok = tools.call(new PlannedToolCall("ok", "list_files", "{\"directory\":\".\"}"), false);
+        assertThat(ok.ok()).isTrue();
+        corrected.observe(ok);
+        corrected.observe(errors.getLast());
+        assertThat(tools.call(new PlannedToolCall("read", "read_files",
+                "{\"files\":[{\"path\":\"CMakeLists.txt\"},{\"path\":\"src/meter.c\"}]}"), false).ok()).isTrue();
+    }
 }

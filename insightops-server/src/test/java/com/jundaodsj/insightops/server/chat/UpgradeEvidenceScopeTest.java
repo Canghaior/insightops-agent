@@ -197,4 +197,42 @@ class UpgradeEvidenceScopeTest {
         }
         assertThat(scope.followUp(start + "复测开票，对已经通过的关联场景做回归。")).isEmpty();
     }
+
+    @Test void retestsMustCoverEveryFailedObjectBeforeRegression() {
+        String prefix = "[T] 建议复现、定位并修复，";
+        for (String facts : new String[]{"退货失败，入库失败，出库通过", "出库通过，入库和退货失败", "退货、入库失败，出库通过"}) {
+            var scope = brief("业务测试中" + facts + "。");
+            for (String act : new String[]{"仅复测退货", "只重测入库", "只复测出库", "复测退款", "复测",
+                    "复测退货或入库", "复测部分失败项", "只对退货复测，再对入库做普通回归"}) {
+                assertThat(scope.followUp(prefix + act + "，再做关联回归。")).as(act).contains("逐项复测原失败场景");
+            }
+            for (String act : new String[]{"复测全部原失败项", "逐一复测失败项", "重测入库和退货", "复测退货、入库",
+                    "对退货和入库进行复测", "复测入库，随后重测退货"}) {
+                assertThat(scope.followUp(prefix + act + "，再做关联回归。")).as(act).isEmpty();
+            }
+        }
+    }
+
+    @Test void coverageCannotBeBorrowedFromOtherSourcesVersionsOrRounds() {
+        var scope = brief("业务测试上轮收款失败，本轮收款通过，盘点失败，核销失败。\n[M] 2.8 业务测试核销通过。");
+        String prefix = "[T] 建议复现、定位、修复，复测盘点。";
+        for (String action : new String[]{"[M] 复测核销", "[T] 2.7 复测核销", "[T] 上轮复测核销", "[T] 复测收款"}) {
+            assertThat(scope.followUp(prefix + action + "。[T] 再做关联回归。")).as(action).contains("[T] 修复后");
+        }
+        assertThat(scope.followUp(prefix + "[T] 2.8 复测核销并执行关联回归。")).isEmpty();
+        assertThat(brief("业务测试中对账失败。").followUp("[T] 建议复现、定位、修复，复测对账，再做回归。")).isEmpty();
+        var single = brief("业务测试中批发失败，出库通过。");
+        assertThat(single.followUp("[T] 建议复现、定位、修复，复测客户批发，再做回归。")).contains("待执行");
+    }
+
+    @Test void aGroupNameDoesNotOverrideAnExplicitSubsetTimeOrVersion() {
+        var scope = UpgradeEvidenceScope.parse("仅依据材料评估升级至 3.5。\n[A] 业务测试中盘点失败，核销失败。");
+        String start = "[A] 建议复现、定位并修复，", end = "，再做关联回归。";
+        for (String action : new String[]{"3.4 复测全部失败项", "前一轮复测核销和盘点",
+                "仅对核销复测原失败项", "只复测核销，前一次复测盘点"}) {
+            assertThat(scope.followUp(start + action + end)).as(action).contains("逐项复测原失败场景");
+        }
+        assertThat(scope.followUp(start + "3.5 对核销与盘点复测原失败项" + end)).isEmpty();
+        assertThat(scope.followUp(start + "本轮复测全部失败项" + end)).isEmpty();
+    }
 }

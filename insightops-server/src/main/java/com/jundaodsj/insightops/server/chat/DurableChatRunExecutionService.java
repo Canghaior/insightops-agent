@@ -207,7 +207,8 @@ public class DurableChatRunExecutionService {
             Completion completion = streamAnswer(
                     lease, guard, answer, systemPrompt, lease.contextualPrompt(),
                     loopResult.planningUsage(), preparation.researchModel());
-            String review = scope.review(answer.toString());
+            String body = answer.toString();
+            String review = scope.review(body) + scope.followUp(body);
             if (!review.isEmpty()) {
                 answer.append(review);
                 append(lease, delta(lease, review));

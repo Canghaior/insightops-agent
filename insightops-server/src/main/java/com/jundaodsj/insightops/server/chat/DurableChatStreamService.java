@@ -88,7 +88,7 @@ public class DurableChatStreamService {
             while (connected.get()) {
                 var events = store.events(actor, runId, cursor, REPLAY_BATCH_SIZE);
                 for (DurableChatRunStore.StoredEvent event : events) {
-                    ObjectNode payload = payload(event, runId);
+                    Object payload = responsePayload(event, runId);
                     emitter.send(SseEmitter.event()
                             .id(Long.toString(event.sequence()))
                             .name(event.eventType())

@@ -13,6 +13,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -22,6 +23,29 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class LocalExecutionControllerTest {
+    @Test
+    void continuationOnlyOverridesTheModelWhenExplicitlyRequested() throws Exception {
+        var id = UUID.randomUUID();
+        var original = new LocalRunStore.Command(id, "demo", "a".repeat(40), "gpt-6.2-astra",
+                "repair", java.util.List.of("src/"), LocalBuildPlan.ALL, null);
+        var parent = mock(LocalRunStore.Run.class);
+        when(parent.input()).thenReturn(original);
+        when(parent.id()).thenReturn(id);
+        when(parent.patchSha256()).thenReturn("b".repeat(64));
+        var json = new com.fasterxml.jackson.databind.ObjectMapper();
+        var legacy = json.readValue("{}", LocalRunStore.ContinueCommand.class);
+        assertEquals(original.modelChoice(), legacy.next(parent).modelChoice());
+        var command = json.readValue("{\"modelChoice\":\"deepseek-v4-pro\"}", LocalRunStore.ContinueCommand.class);
+        var next = command.next(parent);
+        assertEquals("deepseek-v4-pro", next.modelChoice());
+        assertEquals("gpt-6.2-astra", original.modelChoice());
+        assertEquals(original.writeScopes(), next.writeScopes());
+        assertEquals(original.sourceRevision(), next.sourceRevision());
+        assertEquals(original.buildPlan(), next.buildPlan());
+        assertEquals(original.instruction(), next.instruction());
+        assertEquals(new LocalRunStore.Continuation(id, "b".repeat(64), 2), next.continuation());
+    }
+
     @Test
     void requiresTheSystemAdminToChangeAnOriginalDirectory() throws Exception {
         var beans = new DefaultListableBeanFactory();

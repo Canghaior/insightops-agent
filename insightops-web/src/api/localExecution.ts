@@ -105,8 +105,8 @@ export async function startLocalExecution(report: string, task: string, input: L
   return (await apiClient.post<{ data: LocalRun }>(`${path(report, task)}/runs`, input, { timeout: 35_000 })).data.data
 }
 
-export async function continueLocalExecution(report: string, task: string, id: string, requestId: string, instruction: string) {
-  return (await apiClient.post<{ data: LocalRun }>(`${runPath(report, task, id)}/continue`, { requestId, instruction },
+export async function continueLocalExecution(report: string, task: string, id: string, requestId: string, instruction: string, modelChoice?: string) {
+  return (await apiClient.post<{ data: LocalRun }>(`${runPath(report, task, id)}/continue`, { requestId, instruction, modelChoice },
     { timeout: 35_000 })).data.data
 }
 

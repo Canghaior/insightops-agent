@@ -42,6 +42,7 @@ const validTests = computed(() => selectedToolchain.value !== 'MAVEN' || !select
   && tests.value.every(name => name.length <= 160 && /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/.test(name))))
 const patch = ref<{ title: string; content: string }>()
 const editingContinuation = ref(false)
+const continuationModel = ref('')
 const continuationInstruction = ref('')
 const error = ref('')
 const busy = ref(false)
@@ -88,7 +89,7 @@ async function load() {
     if (disposed) return
     overview.value = information
     selectedWorkspace.value = props.reportLocation && information.workspaces.length > 1 ? '' : information.workspaces[0]?.id ?? ''
-    selectedModel.value = information.models.find(model => model.id === 'gpt-6.2-astra')?.id ?? information.models[0]?.id ?? ''
+    selectedModel.value = information.models.find(model => model.id === 'deepseek-v4-pro')?.id ?? information.models[0]?.id ?? ''
     const initial = props.initialRunId ?? information.runs[0]?.id
     if (initial) await inspect(initial)
   } catch (cause) {
@@ -146,12 +147,18 @@ async function start() {
     '本地试改未能启动。')
 }
 
+function toggleContinuation() {
+  editingContinuation.value = !editingContinuation.value
+  continuationModel.value = selectedModel.value || current.value?.run.input.modelChoice || ''
+}
+
 async function resume() {
   const id = current.value?.run.id
   if (!id || !canContinue.value || busy.value) return
   const instruction = continuationInstruction.value.trim()
-  await submitRun(JSON.stringify([id, instruction]), requestId =>
-    continueLocalExecution(props.reportId, props.taskVersionId, id, requestId, instruction), '续跑未能启动。')
+  const choice = continuationModel.value === current.value?.run.input.modelChoice ? undefined : continuationModel.value
+  await submitRun(JSON.stringify([id, instruction, choice]), requestId =>
+    continueLocalExecution(props.reportId, props.taskVersionId, id, requestId, instruction, choice), '续跑未能启动。')
 }
 
 async function submitRun(key: string, submit: (requestId: string) => Promise<LocalRun>, fallback: string) {
@@ -286,17 +293,22 @@ function written(event: LocalRunEvent) {
         </button>
         <button
           v-if="current.run.canContinue" type="button" class="send-button" :disabled="busy || !canContinue"
-          :aria-expanded="editingContinuation" @click="editingContinuation = !editingContinuation"
+          :aria-expanded="editingContinuation" @click="toggleContinuation"
         >
           继续试改
         </button>
       </div>
       <form v-if="editingContinuation" class="continue-form" aria-label="继续试改" @submit.prevent="resume">
+        <label v-if="overview.models.length">续跑模型
+          <select v-model="continuationModel">
+            <option v-for="item in overview.models" :key="item.id" :value="item.id">{{ item.label }} · {{ item.provider }}</option>
+          </select>
+        </label>
         <label>续跑说明 <textarea
           v-model="continuationInstruction" :maxlength="6000" rows="3"
           placeholder="填写这轮接着改什么，留空沿用上一轮指令。"
         /></label>
-        <p class="hint">从第 {{ round(current.run) }} 轮保存的补丁开始，沿用该轮的写入范围、模型和测试方案。</p>
+        <p class="hint">从第 {{ round(current.run) }} 轮保存的补丁开始，沿用该轮的写入范围和测试方案。上轮模型为 {{ current.run.input.modelChoice }}。</p>
         <button type="submit" class="send-button" :disabled="busy || !canContinue">开始下一轮</button>
       </form>
       <button v-if="!current.run.finishedAt" type="button" class="secondary-button" :disabled="busy || current.run.cancelRequested" @click="cancel">取消本地执行</button>

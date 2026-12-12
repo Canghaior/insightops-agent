@@ -22,7 +22,16 @@ final class LocalRunStore {
     enum Status { QUEUED, ANALYZING, BASELINE, EDITING, TESTING, SUCCEEDED, FAILED, BLOCKED, CANCELLED, INTERRUPTED }
 
     record Continuation(UUID runId, String patchSha256, int round) {}
-    record ContinueCommand(UUID requestId, String instruction) {}
+    record ContinueCommand(UUID requestId, String instruction, String modelChoice) {
+        Command next(Run parent) {
+            Command origin = parent.input();
+            var continuation = new Continuation(parent.id(), parent.patchSha256(), origin.round() + 1);
+            return new Command(requestId, origin.workspace(), origin.sourceRevision(),
+                    modelChoice == null || modelChoice.isBlank() ? origin.modelChoice() : modelChoice,
+                    instruction == null || instruction.isBlank() ? origin.instruction() : instruction,
+                    origin.writeScopes(), origin.buildPlan(), continuation);
+        }
+    }
 
     record Command(UUID requestId, String workspace, String sourceRevision, String modelChoice,
                    String instruction, List<String> writeScopes,

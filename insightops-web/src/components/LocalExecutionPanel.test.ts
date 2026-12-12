@@ -114,6 +114,33 @@ it('renders new test discrimination separately from original coverage and shows 
   expect(host.textContent).toContain('mvn -Dtest=MoneyTest test')
 })
 
+it('requests DeepSeek Pro on a historical run without changing its original model', async () => {
+  const parent = { ...run, canContinue: true, patchSha256: 'c'.repeat(64) }
+  apiClient.defaults.adapter = async config => {
+    let data: unknown = { run: parent, events: [] }
+    if (config.url?.endsWith('/local-execution')) {
+      data = { enabled: true, taskReady: true, workspaces: [], models: [
+        { id: 'deepseek-flash', label: 'Flash', provider: 'deepseek' },
+        { id: 'deepseek-v4-pro', label: 'Pro', provider: 'deepseek' },
+      ], runs: [parent] }
+    } else if (config.method === 'post') {
+      saved = JSON.parse(config.data)
+      data = { ...parent, id: 'next' }
+    }
+    return { config, data: { data }, headers: {}, status: 200, statusText: 'OK' }
+  }
+  await open('src/main/')
+  const button = [...host.querySelectorAll('button')].find(item => item.textContent?.trim() === '继续试改')!
+  button.click()
+  await nextTick()
+  const form = host.querySelector<HTMLFormElement>('form[aria-label="继续试改"]')!
+  expect(form.querySelector('select')?.value).toBe('deepseek-v4-pro')
+  form.dispatchEvent(new Event('submit', { cancelable: true }))
+  await settle()
+  expect(saved?.modelChoice).toBe('deepseek-v4-pro')
+  expect(parent.input.modelChoice).toBe('gpt-6.2-astra')
+})
+
 it('continues a saved limited run in the same task and shows the delta beside the current build result', async () => {
   const parent = { ...run, canContinue: true, patchSha256: 'c'.repeat(64),
     note: '候选 Maven 通过。已达到试改阶段的模型轮次上限。' }

@@ -75,6 +75,25 @@ class DurableChatStreamServiceTest {
     }
 
     @Test
+    void streamsPlainEventFieldsInsteadOfJacksonTreeMetadata() throws Exception {
+        UUID runId = UUID.randomUUID();
+        var actor = new ActorContext(UUID.randomUUID(), UUID.randomUUID());
+        var store = mock(DurableChatRunStore.class);
+        var service = new DurableChatStreamService(store, new DurableChatRunProperties(),
+                Runnable::run, new ObjectMapper(), mock(DurableChatRunMetrics.class));
+        when(store.events(actor, runId, 0L, 200)).thenReturn(List.of(
+                new DurableChatRunStore.StoredEvent(1, "delta", "{\"text\":\"运费\"}", Instant.EPOCH)));
+        var emitter = mock(SseEmitter.class);
+        service.replay(actor, runId, 0, emitter, new AtomicBoolean(true));
+        var event = org.mockito.ArgumentCaptor.forClass(SseEmitter.SseEventBuilder.class);
+        verify(emitter).send(event.capture());
+        var data = event.getValue().build().stream().map(item -> item.getData())
+                .filter(Map.class::isInstance).findFirst().orElseThrow();
+        assertEquals(Map.of("runId", runId.toString(), "type", "delta", "sequence", 1,
+                "timestamp", Instant.EPOCH.toString(), "text", "运费"), data);
+    }
+
+    @Test
     void readsDurableEventsAsJsonBatchForNonStreamingRecovery() {
         UUID runId = UUID.fromString("55555555-5555-4555-8555-555555555555");
         ActorContext actor = new ActorContext(

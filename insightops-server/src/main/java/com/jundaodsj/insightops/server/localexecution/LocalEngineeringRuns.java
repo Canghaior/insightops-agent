@@ -13,7 +13,6 @@ import com.jundaodsj.insightops.report.application.EngineeringTaskStore.Readines
 import com.jundaodsj.insightops.report.application.EngineeringTaskStore.TaskVersion;
 import com.jundaodsj.insightops.server.businesssystem.EngineeringBaselineService;
 import com.jundaodsj.insightops.server.localexecution.LocalRunStore.Command;
-import com.jundaodsj.insightops.server.localexecution.LocalRunStore.Continuation;
 import com.jundaodsj.insightops.server.localexecution.LocalRunStore.ContinueCommand;
 import com.jundaodsj.insightops.server.localexecution.LocalRunStore.Detail;
 import com.jundaodsj.insightops.server.localexecution.LocalRunStore.Run;
@@ -170,13 +169,7 @@ final class LocalEngineeringRuns {
         if (!parent.canContinue()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "本轮尚无可继续的已保存补丁。");
         }
-        Command origin = parent.input();
-        String instruction = raw.instruction() == null || raw.instruction().isBlank()
-                ? origin.instruction() : raw.instruction();
-        var continuation = new Continuation(parent.id(), parent.patchSha256(), origin.round() + 1);
-        var input = new Command(raw.requestId(), origin.workspace(), origin.sourceRevision(), origin.modelChoice(),
-                instruction, origin.writeScopes(), origin.buildPlan(), continuation);
-        return enqueue(actor, report, taskId, validated(input), parent);
+        return enqueue(actor, report, taskId, validated(raw.next(parent)), parent);
     }
 
     private Run enqueue(ActorContext actor, UUID report, UUID taskId, Command input, Run parent) throws IOException {

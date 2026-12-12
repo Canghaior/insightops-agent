@@ -26,12 +26,45 @@ public final class ResearchScope {
             + "所给|给定|所附|所列|给的|给出|给你|以下|上述|如下|下列|这些|以上|上面|下面|内容|信息|记录|文件|"
             + "supplied|provided|given|attached|following|document|input|context|material|source");
     private static final Pattern BAN = Pattern.compile(
-            "禁止|不允许|不许可|不得|不能|不许|不要|无需|勿|别|严禁|不准|不可|不必|杜绝|避免|拒绝|切勿|"
-            + "不(?=发起|发送|发出|向外|进行|再|联网|连网|上网|外|调|查|搜|检索|访问|使用|接入|连接|走|用|通过|向)|"
+            "禁止|不允许|不许可|不获准|未获准|不授权|未授权|不得|不能|不许|不要|无需|勿|别|严禁|不准|禁用|不应|不可|不必|杜绝|避免|拒绝|切勿|"
+            + "不(?=接触|触及|经过|依赖|借助|走访|获取|传输|向外|发起|发送|发出|向外|进行|再|联网|连网|上网|外|调|查|搜|检索|访问|使用|接入|连接|走|用|通过|向)|"
             + "donot|don't|never|without|no(?=web|external|network|internet|brows|online)");
     private static final Pattern REMOTE = Pattern.compile(
-            "联网|连网|上网|外查|外搜|外网|互联网|网络|在线|外部|站外|远程|云端|外链|对外|外发|出网|出站|外联|远端|http|api请求|"
+            "联网|连网|上网|外查|外搜|外网|公网|公用网|广域网|互联网|网络|在线|外部|站外|远程|云端|互联网侧|向外传输|向外发送|外链|对外|外发|出网|出站|外联|远端|http|api请求|"
             + "github|mcp|web|internet|online|external|network|brows");
+    // A restriction can precede its object or be a predicate about an earlier subject.
+    // Do not attach a later ban on editing or formatting to a permitted lookup.
+    private static final Pattern LIFTED = Pattern.compile(
+            "(?:不是|并非|没有|并未|从未|不再|未曾|没)(?:被|明令)?(?:禁止|禁用|不允许|不许可|不准|受限|限制)"
+            + "|(?:没有|未设|不受)(?:任何)?限制|不被禁止");
+    private static final Pattern DENIED = Pattern.compile(
+            "(?:禁止|严禁|不允许|不许可|未许可|未获准|未被允许|不准许?|不能|不可用|不可以?|不得|不许|不开放|"
+            + "不授权|未授权|未获授权|无权限|不支持|被禁用?|禁用|关闭|受限制?|不行|未开放|不应|不获准|"
+            + "须经批准|需要授权|需授权|需审批|不被接受|不合规|不启用|不建议|未批准|未获批|"
+            + "forbidden|disallowed|prohibited|notallowed|disabled|notpermitted)");
+    private static final Pattern PREDICATE_TAIL = Pattern.compile(
+            "(?:的|了|呀|吧|啊|哦|哈|呢|啦|噢|哟|才行|为宜|为好|执行|进行|使用|发起|再试|调用|操作|访问|检索|查询|连接|"
+            + "启用|进行的|在内|在此|这次|本次|目前|暂时|一律|任何|例外|请求|网络|外部|联网|连网|访问网络){0,12}$");
+    private static final Pattern CLAUSE_PREFIX = Pattern.compile(
+            "^(?:本次|这次|这里|目前|暂时|一律|绝对|也|均|都|是|被|请|明确|本轮|严格|千万|不论如何|仍然|依然|已经|暂|尚|的|则|任何|该操作|这项操作){0,10}$");
+
+    private static final Pattern OTHER_ACTION = Pattern.compile(
+            "^(?:再|随意|自行|擅自|直接|做任何|进行)?(?:修改|编辑|删除|写入|更改|改动|改写|上传|覆盖|提交|发布|部署|保存|输出|透露|泄露|编造|捏造|猜测|推断|省略|引用|展示|返回|打印|执行代码|运行脚本)");
+    private static final Pattern OTHER_SUBJECT = Pattern.compile(
+            "(?:修改|编辑|删除|写入|更改|改动|改写|保存|覆盖|提交|发布|部署|输出|编造)(?:文件|代码|内容|数据|结果)?(?:是|被)?$");
+
+    private static boolean deniedPredicate(String clause) {
+        var denial = DENIED.matcher(clause);
+        while (denial.find()) {
+            String tail = clause.substring(denial.end());
+            if (OTHER_ACTION.matcher(tail).find()) continue;
+            String subject = clause.substring(0, denial.start());
+            if (REMOTE.matcher(subject).find() && !OTHER_SUBJECT.matcher(subject).find()) return true;
+            if (CLAUSE_PREFIX.matcher(subject).matches() && PREDICATE_TAIL.matcher(tail).matches()) return true;
+        }
+        return false;
+    }
+
     private static final Pattern EXTRA = Pattern.compile(
             "知识库|记忆|补充资料|(?:其他|其它|额外|更多|别的|外部|之外的?|以外的?)(?:任何)?(?:材料|资料|证据|来源|信息|数据|内容|文档)"
             + "|(?:再|额外|自行)?(?:搜索|检索|查询|查找|搜集)(?:任何)?(?:材料|资料|来源)?$");
@@ -68,8 +101,12 @@ public final class ResearchScope {
         String input = java.text.Normalizer.normalize(prompt, java.text.Normalizer.Form.NFKC)
                 .toLowerCase(java.util.Locale.ROOT).replaceAll("[\\p{Z}\\t*]+", "");
         Mode result = Mode.OPEN;
-        for (String part : input.split("[,。;!？?\\r\\n]+")) {
-            String clause = NEGATED_LIMIT.matcher(part).replaceAll("");
+        boolean remoteTopic = false;
+        for (String part : input.split("[,。;:!？?\\r\\n]+|但是?|不过|然而")) {
+            String clause = NEGATED_LIMIT.matcher(LIFTED.matcher(part).replaceAll("")).replaceAll("");
+            boolean remote = REMOTE.matcher(clause).find();
+            if ((remote || remoteTopic) && deniedPredicate(clause)) result = Mode.LOCAL;
+            remoteTopic = remote;
             if (clause.contains("唯一依据") || clause.contains("唯一来源")) return Mode.PROVIDED;
             var ban = BAN.matcher(clause);
             while (ban.find()) {
@@ -83,8 +120,7 @@ public final class ResearchScope {
                     return Mode.PROVIDED;
                 }
             }
-            if (clause.matches(".*(?:离线|offline).*") || REMOTE.matcher(clause).find()
-                    && clause.matches(".*(?:禁止|禁用|关闭|不可用|不允许|不准|被禁)$")) result = Mode.LOCAL;
+            if (clause.contains("离线") || clause.contains("offline")) result = Mode.LOCAL;
             var limit = LIMIT.matcher(clause);
             while (limit.find()) {
                 String target = clause.substring(limit.end());

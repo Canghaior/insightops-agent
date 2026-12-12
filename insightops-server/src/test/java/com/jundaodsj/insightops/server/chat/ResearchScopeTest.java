@@ -71,6 +71,44 @@ class ResearchScopeTest {
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
+    @Test void remoteRestrictionsBindToTheirObjectInEitherOrderEvenWhenOpenWasSelected() {
+        for (String choice : List.of("AUTO", "OPEN")) {
+            for (String input : List.of(
+                    "请勿从公网取证",
+                    "不接触公网也别外联",
+                    "联网检索是不允许的呀",
+                    "联网搜索，本轮严格禁止哦",
+                    "本轮查询互联网未获批准",
+                    "请勿向外发送数据",
+                    "网络不可用",
+                    "公网访问必须先获准，目前不允许",
+                    "外部检索需审批后才能执行",
+                    "Public network access is not permitted",
+                    "外部检索有可能不允许，请谨慎处理",
+                    "联网检索是不允许的，请只查本地资料",
+                    "请在不接触公网的前提下给出结论",
+                    "请勿向外传输信息或从公网获取数据",
+                    "联网检索是不允许的")) {
+                var scope = ResearchScope.resolve(input, choice, null);
+                assertThat(scope.effective()).as(input).isEqualTo("LOCAL");
+                assertThat(scope.allows(GITHUB_RELEASE_LIST)).as(input).isFalse();
+            }
+            for (String input : List.of(
+                    "可以联网检索，不允许修改文件",
+                    "联网检索是允许的",
+                    "联网并没有被禁止",
+                    "联网不是不允许的",
+                    "请查公网资料，仅输出两行",
+                    "允许访问公网但禁止编辑文件",
+                    "可以联网检索不得擅自改动代码",
+                    "禁止修改文件，可以查网络")) {
+                var scope = ResearchScope.resolve(input, choice, null);
+                assertThat(scope.effective()).as(input).isEqualTo("OPEN");
+                assertThat(scope.allows(GITHUB_RELEASE_LIST)).as(input).isTrue();
+            }
+        }
+    }
+
     @Test void zeroResultsDoNotMeanThatNoToolRan() {
         var scope = ResearchScope.from("外查版本");
         scope.record(GITHUB_RELEASE_LIST, 0);

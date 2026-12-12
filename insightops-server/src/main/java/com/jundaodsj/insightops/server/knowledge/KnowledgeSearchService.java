@@ -73,9 +73,20 @@ public class KnowledgeSearchService {
     private SearchResponse searchVisible(UUID runId, UUID workspaceId, UUID viewerUserId,
                                          boolean systemAdmin, String query, int limit,
                                          KnowledgeEmbeddingStore.SearchScope scope) {
+        return searchVisible(runId, workspaceId, viewerUserId, systemAdmin, query, limit, scope, true);
+    }
+
+    public SearchResponse searchLocal(UUID runId, UUID workspaceId, UUID viewerUserId, boolean systemAdmin,
+                                      String query, int limit, KnowledgeEmbeddingStore.SearchScope scope) {
+        return searchVisible(runId, workspaceId, viewerUserId, systemAdmin, query, limit, scope, false);
+    }
+
+    private SearchResponse searchVisible(UUID runId, UUID workspaceId, UUID viewerUserId,
+                                         boolean systemAdmin, String query, int limit,
+                                         KnowledgeEmbeddingStore.SearchScope scope, boolean allowEmbedding) {
         Instant startedAt = clock.instant();
         List<KnowledgeEmbeddingStore.SearchResult> vectorResults = List.of();
-        boolean vectorAvailable = properties.isEnabled();
+        boolean vectorAvailable = allowEmbedding && properties.isEnabled();
         if (vectorAvailable) {
             try {
                 List<float[]> vectors = gateway.embed(List.of(query));

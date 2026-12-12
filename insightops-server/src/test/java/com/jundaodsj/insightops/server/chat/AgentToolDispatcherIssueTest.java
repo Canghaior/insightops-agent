@@ -82,6 +82,24 @@ class AgentToolDispatcherIssueTest {
                 mock(ProjectUpdateStore.class));
     }
 
+    @Test
+    void rejectsEvenDirectDispatchBeforeToolRegistration() {
+        var c = context();
+        for (String input : List.of("仅参考所给材料", "禁止联网")) {
+            var scope = ResearchScope.from(input);
+            var context = new AgentToolDispatcher.ExecutionContext(c.runId(), workspaceId, c.userId(), true,
+                    c.accessLevel(), 1, 1, 1, c.budget(), null, scope);
+            for (String tool : List.of(AgentToolNames.GITHUB_ISSUE_READ, AgentToolNames.MCP_READ_CALL,
+                    AgentToolNames.GITHUB_RELEASE_LIST, "new_unclassified_tool")) {
+                assertThatThrownBy(() -> dispatcher.execute(context, tool, Map.of(), listener))
+                        .isInstanceOf(AgentToolDispatcher.DispatchException.class)
+                        .hasMessage(scope.providedOnly() ? "SCOPE_PROVIDED_ONLY" : "SCOPE_NETWORK_FORBIDDEN");
+            }
+            assertThat(scope.receipt()).contains("已拒绝", "未执行");
+        }
+        verifyNoInteractions(executionStore, projects, releases, issueService, listener);
+    }
+
     @AfterEach
     void close() {
         resilientExecutor.close();

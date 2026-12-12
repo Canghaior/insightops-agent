@@ -15,6 +15,7 @@ import com.jundaodsj.insightops.server.chat.AgentCheckpointService;
 import com.jundaodsj.insightops.server.chat.AgentLoopService;
 import com.jundaodsj.insightops.server.chat.AgentOrchestrationProperties;
 import com.jundaodsj.insightops.server.chat.AgentToolDispatcher;
+import com.jundaodsj.insightops.server.chat.ResearchScope;
 import com.jundaodsj.insightops.server.chat.ConditionalTaskGraph;
 import com.jundaodsj.insightops.server.tool.AgentRunExecutionBudget;
 import com.jundaodsj.insightops.server.tool.AgentToolResilienceProperties;
@@ -315,7 +316,7 @@ public class AgentWorkflowFixedGraphService {
                     new AgentToolDispatcher.ExecutionContext(
                             request.runId(), request.workspaceId(), request.userId(),
                             request.systemAdmin(), request.accessLevel(), work.toolStep(),
-                            work.planNode().round(), work.invocation(), budget),
+                            work.planNode().round(), work.invocation(), budget, null, request.scope()),
                     work.spec().toolName(), work.arguments(), listener, active);
             ensureActive(active);
             String status = "human-approval".equals(result.resultModel())
@@ -468,7 +469,14 @@ public class AgentWorkflowFixedGraphService {
     public record Request(
             UUID runId, UUID workspaceId, UUID userId, boolean systemAdmin,
             AgentToolDefinition.AccessLevel accessLevel, UUID leaseToken,
-            int runAttempt, String workerId, UUID recoveryCheckpointId) { }
+            int runAttempt, String workerId, UUID recoveryCheckpointId, ResearchScope scope) {
+        public Request(UUID runId, UUID workspaceId, UUID userId, boolean systemAdmin,
+                AgentToolDefinition.AccessLevel accessLevel, UUID leaseToken,
+                int runAttempt, String workerId, UUID recoveryCheckpointId) {
+            this(runId, workspaceId, userId, systemAdmin, accessLevel, leaseToken,
+                    runAttempt, workerId, recoveryCheckpointId, ResearchScope.from(null));
+        }
+    }
 
     private record NodeWork(
             ConditionalTaskGraph.Node spec,

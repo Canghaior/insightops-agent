@@ -100,6 +100,7 @@ public class AgentToolDispatcher {
             Map<String, Object> arguments,
             ProgressListener listener,
             BooleanSupplier active) {
+        context.scope().requireAllowed(toolName);
         if (RepositoryAnalysisTools.isRepositoryTool(toolName) != (context.repository() != null)) {
             throw new DispatchException("TOOL_NOT_ALLOWED_IN_CONTEXT");
         }
@@ -161,6 +162,7 @@ public class AgentToolDispatcher {
                                 repository(context.repository(), context.runId(), toolName, arguments, session);
                         default -> throw new DispatchException("TOOL_NOT_ALLOWED");
                     });
+            context.scope().record(toolName, result.resultCount());
             session.succeed(result.observation());
             listener.onCompleted(
                     session.toolCallId(), session.toolName(), context.round(),
@@ -169,6 +171,7 @@ public class AgentToolDispatcher {
             return result;
         }
         catch (DispatchException exception) {
+            context.scope().record(toolName, null);
             session.failIfRunning(exception.errorCode(), exception.terminalStatus());
             listener.onFailed(
                     session.toolCallId(), session.toolName(), context.round(),
@@ -391,6 +394,11 @@ public class AgentToolDispatcher {
 
     private KnowledgeSearchService.SearchResponse scopedKnowledgeSearch(
             ExecutionContext context, String query, int limit, UUID projectId, List<UUID> uploads) {
+        if (context.scope().restricted()) {
+            var scope = projectId == null && uploads.isEmpty() ? null : new KnowledgeEmbeddingStore.SearchScope(projectId, uploads);
+            return knowledgeSearch.searchLocal(context.runId(), context.workspaceId(), context.userId(),
+                    context.systemAdmin(), query, limit, scope);
+        }
         return projectId != null || !uploads.isEmpty()
                 ? knowledgeSearch.searchScoped(context.runId(), context.workspaceId(), context.userId(), query,
                         limit, new KnowledgeEmbeddingStore.SearchScope(projectId, uploads))
@@ -658,7 +666,14 @@ public class AgentToolDispatcher {
             int round,
             int invocationNo,
             com.jundaodsj.insightops.server.tool.AgentRunExecutionBudget budget,
-            RepositorySnapshot repository) {
+            RepositorySnapshot repository, ResearchScope scope) {
+        public ExecutionContext(UUID runId, UUID workspaceId, UUID userId, boolean systemAdmin,
+                AgentToolDefinition.AccessLevel accessLevel, int stepNo, int round, int invocationNo,
+                com.jundaodsj.insightops.server.tool.AgentRunExecutionBudget budget, RepositorySnapshot repository) {
+            this(runId, workspaceId, userId, systemAdmin, accessLevel, stepNo, round, invocationNo, budget,
+                    repository, ResearchScope.from(null));
+        }
+
 
         public ExecutionContext(
                 UUID runId, UUID workspaceId, UUID userId, boolean systemAdmin,
@@ -685,6 +700,7 @@ public class AgentToolDispatcher {
 
         public ExecutionContext {
             java.util.Objects.requireNonNull(budget, "budget");
+            java.util.Objects.requireNonNull(scope, "scope");
         }
     }
 

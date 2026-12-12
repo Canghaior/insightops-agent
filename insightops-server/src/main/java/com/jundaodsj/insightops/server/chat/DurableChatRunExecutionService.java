@@ -171,6 +171,8 @@ public class DurableChatRunExecutionService {
             UUID recoveryCheckpointId = preparation.recoveryCheckpointId();
             AgentToolDefinition.AccessLevel accessLevel =
                     AgentToolDefinition.AccessLevel.valueOf(lease.accessLevel());
+            var sources = ResearchScope.from(lease.userPrompt());
+            String prompt = sources.providedOnly() ? lease.userPrompt() : lease.contextualPrompt();
             AgentLoopService.LoopResult loopResult;
             var workflow = workflowGraphs == null ? null : workflowGraphs.findWorkflow(lease.runId()).orElse(null);
             ActorContext actor = new ActorContext(lease.ownerUserId(), lease.workspaceId());
@@ -180,16 +182,16 @@ public class DurableChatRunExecutionService {
                         new com.jundaodsj.insightops.server.workflow.AgentWorkflowFixedGraphService.Request(
                                 lease.runId(), lease.workspaceId(), lease.ownerUserId(),
                                 lease.systemAdmin(), accessLevel, lease.leaseToken(),
-                                lease.attemptCount(), lease.workerId(), recoveryCheckpointId),
+                                lease.attemptCount(), lease.workerId(), recoveryCheckpointId, sources),
                         progress(lease), guard::isActive);
             }
             else {
-                repository = openRepository(actor, lease);
+                repository = sources.providedOnly() ? null : openRepository(actor, lease);
                 loopResult = agentLoop.run(new AgentLoopService.LoopRequest(
                                 lease.runId(), lease.workspaceId(), lease.ownerUserId(),
-                                lease.systemAdmin(), accessLevel, lease.contextualPrompt(),
+                                lease.systemAdmin(), accessLevel, prompt,
                                 lease.resumeCheckpointId(), null, false, recoveryCheckpointId, preparation.researchModel(),
-                                repository),
+                                repository, sources),
                         progress(lease), guard::isActive);
             }
             guard.renewNow();
@@ -197,18 +199,18 @@ public class DurableChatRunExecutionService {
 
             var linkedInputs = workflow == null ? Map.<String, Object>of() : workflowGraphs.linkedSystemInputs(workflow);
             String systemPrompt = repository == null
-                    ? guardrail.researchSystemPrompt(linkedInputs, () -> userMemoryStore.prompt(actor, 20),
+                    ? guardrail.researchSystemPrompt(linkedInputs, () -> sources.providedOnly() ? "" : userMemoryStore.prompt(actor, 20),
                             loopResult.systemPromptAppendix())
                     : RepositoryAnalysisTools.ANSWER_PROMPT + guardrail.systemPolicy()
                             + "\n<repository_outline>\n" + json(RepositoryAnalysisTools.initialOutline(repository))
                             + "\n</repository_outline>\n" + loopResult.systemPromptAppendix();
             var scope = UpgradeEvidenceScope.parse(repository == null && workflow == null ? lease.userPrompt() : null);
-            systemPrompt += scope.guidance();
+            systemPrompt += sources.guidance() + scope.guidance() + sources.receipt();
             Completion completion = streamAnswer(
-                    lease, guard, answer, systemPrompt, lease.contextualPrompt(),
+                    lease, guard, answer, systemPrompt, prompt,
                     loopResult.planningUsage(), preparation.researchModel());
             String body = answer.toString();
-            String review = scope.review(body) + scope.followUp(body);
+            String review = scope.review(body) + scope.followUp(body) + sources.receipt();
             if (!review.isEmpty()) {
                 answer.append(review);
                 append(lease, delta(lease, review));

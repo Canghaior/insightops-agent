@@ -232,6 +232,8 @@ public class ChatStreamController {
             return emitter;
         }
 
+        var sources = com.jundaodsj.insightops.server.chat.ResearchScope.from(userMessage);
+        String researchPrompt = sources.providedOnly() ? userMessage : guardrail.contextualUserPrompt(history, userMessage);
         Optional<ReleaseToolService.ToolEvidence> toolEvidence = Optional.empty();
         Optional<KnowledgeRagService.RagEvidence> ragEvidence = Optional.empty();
         Optional<ProjectEventEvidenceService.EventEvidence> eventEvidence = Optional.empty();
@@ -243,8 +245,7 @@ public class ChatStreamController {
                                 runUuid, actor.workspaceId(), actor.userId(),
                                 "SYSTEM_ADMIN".equals(account.systemRole()),
                                 toolAccess(account.systemRole(), account.role()),
-                                guardrail.contextualUserPrompt(history, userMessage),
-                                body.resumeCheckpointId(), null, false, null, selected),
+                                researchPrompt, body.resumeCheckpointId(), null, false, null, selected, null, sources),
                         new com.jundaodsj.insightops.server.chat.AgentToolDispatcher.ProgressListener() {
                             @Override
                             public void onStarted(UUID toolCallId, String toolName, int round) {
@@ -376,7 +377,7 @@ public class ChatStreamController {
                 return emitter;
             }
         }
-        else {
+        else if (!sources.restricted()) {
             try {
                 toolEvidence = releaseToolService.execute(
                         actor.workspaceId(), runUuid, userMessage, previousUserQuestions(history),
@@ -487,7 +488,8 @@ public class ChatStreamController {
                 ? ModelUsage.unknown() : loopResult.planningUsage();
 
         String systemPrompt = guardrail.researchSystemPrompt()
-                + userMemoryStore.prompt(actor, 20) + evidenceAppendix;
+                + (sources.providedOnly() ? "" : userMemoryStore.prompt(actor, 20)) + evidenceAppendix
+                + sources.guidance() + sources.receipt();
         try {
             if (loopResult == null) {
                 toolEvidence.ifPresent(evidenceItem ->
@@ -520,7 +522,7 @@ public class ChatStreamController {
             var session = streamingGateway.stream(
                     new ChatModelRequest(
                             systemPrompt,
-                            guardrail.contextualUserPrompt(history, userMessage),
+                            researchPrompt,
                             modelProperties.temperature(),
                             outputTokens, selected),
                     new ChatStreamListener() {
@@ -537,6 +539,15 @@ public class ChatStreamController {
                                     cancelDisconnectedRun(runUuid, runId, answer);
                                 }
                                 return;
+                            }
+                            String receipt = sources.receipt();
+                            if (!receipt.isEmpty()) {
+                                answer.append(receipt);
+                                if (!send(emitter, ChatSseEvent.delta(runId, sessionId, sequence.incrementAndGet(),
+                                        traceId, receipt))) {
+                                    cancelDisconnectedRun(runUuid, runId, answer);
+                                    return;
+                                }
                             }
                             ModelUsage totalUsage = planningUsage.plus(event.usage());
                             ChatStreamEvent completedEvent = ChatStreamEvent.completed(

@@ -24,6 +24,22 @@ import static org.mockito.Mockito.when;
 class KnowledgeSearchServiceTest {
 
     @Test
+    void localSearchHonoursVisibilityAndNeverEmbedsEvenWhenEnabled() {
+        var store = mock(KnowledgeEmbeddingStore.class);
+        var gateway = mock(TextEmbeddingGateway.class);
+        var service = new KnowledgeSearchService(store, gateway, properties(true), new HybridSearchRanker());
+        var workspace = UUID.randomUUID();
+        var user = UUID.randomUUID();
+        var scope = new KnowledgeEmbeddingStore.SearchScope(UUID.randomUUID(), List.of());
+        var response = service.searchLocal(UUID.randomUUID(), workspace, user, false, "local", 4, null);
+        assertThat(response.mode()).isEqualTo("KEYWORD");
+        service.searchLocal(UUID.randomUUID(), workspace, user, true, "scoped", 4, scope);
+        verify(store).searchKeywordVisible(workspace, user, false, "local", 8);
+        verify(store).searchKeywordScoped(workspace, user, "scoped", 8, scope);
+        org.mockito.Mockito.verifyNoInteractions(gateway);
+    }
+
+    @Test
     void embedsSearchesAndAuditsTheQuery() {
         KnowledgeEmbeddingStore store = mock(KnowledgeEmbeddingStore.class);
         TextEmbeddingGateway gateway = mock(TextEmbeddingGateway.class);

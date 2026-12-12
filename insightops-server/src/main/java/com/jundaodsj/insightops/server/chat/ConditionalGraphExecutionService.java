@@ -172,7 +172,7 @@ public class ConditionalGraphExecutionService {
                     new AgentToolDispatcher.ExecutionContext(
                             request.runId(), request.workspaceId(), request.userId(),
                             request.systemAdmin(), request.accessLevel(), item.toolStep(),
-                            request.round(), item.invocation(), budget),
+                            request.round(), item.invocation(), budget, null, request.scope()),
                     item.spec().toolName(), item.arguments(), listener, active);
             ensureActive(active);
             String status = "human-approval".equals(result.resultModel())
@@ -290,7 +290,14 @@ public class ConditionalGraphExecutionService {
     public record Request(
             UUID runId, UUID planId, UUID workspaceId, UUID userId,
             boolean systemAdmin, AgentToolDefinition.AccessLevel accessLevel,
-            int round, int revision, int startStepNo, int maxParallelism) { }
+            int round, int revision, int startStepNo, int maxParallelism, ResearchScope scope) {
+        public Request(UUID runId, UUID planId, UUID workspaceId, UUID userId,
+                boolean systemAdmin, AgentToolDefinition.AccessLevel accessLevel,
+                int round, int revision, int startStepNo, int maxParallelism) {
+            this(runId, planId, workspaceId, userId, systemAdmin, accessLevel, round, revision,
+                    startStepNo, maxParallelism, ResearchScope.from(null));
+        }
+    }
 
     public record Result(
             int lastStepNo, List<NodeOutcome> outcomes, String aggregateObservation,

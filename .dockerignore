@@ -19,3 +19,4 @@ Thumbs.db
 insightops-web/1-Agent-LJW-frontend-config.txt.txt
 **/*.dump
 **/coverage
+scripts/local.json

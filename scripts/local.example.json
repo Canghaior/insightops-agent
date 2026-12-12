@@ -1,0 +1,16 @@
+{
+  "server": 25416,
+  "worker": 25417,
+  "web": 25410,
+  "env": {
+    "DB_URL": "jdbc:postgresql://127.0.0.1:55432/insightops",
+    "DB_USERNAME": "insightops",
+    "DB_PASSWORD": "",
+    "AUTH_BOOTSTRAP_ENABLED": "false",
+    "AUTH_BOOTSTRAP_USERNAME": "alpha-owner",
+    "AUTH_BOOTSTRAP_PASSWORD": "",
+    "RAG_ENABLED": "true",
+    "OPENAI_API_KEY": "",
+    "INSIGHTOPS_LOCAL_EXECUTION_ENABLED": "false"
+  }
+}

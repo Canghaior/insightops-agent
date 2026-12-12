@@ -59,3 +59,4 @@ recovery-imports/
 *.jfr
 hs_err_pid*
 **/coverage/
+/scripts/local.json

@@ -127,4 +127,17 @@ class LocalBranchChangesTest {
         assertThat(result.ok()).as(result.text()).isTrue();
         return result.text().strip();
     }
+
+    @Test
+    void jsonbReceiptTimesSurviveReplayIncludingTheLastNanosecondOfASecond() throws Exception {
+        var mapper = new ObjectMapper().findAndRegisterModules().enable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+        var store = new LocalRunStore(null, mapper);
+        for (int nanos : List.of(713863300, 727072400, 999999999, 0, 1)) {
+            var at = Instant.ofEpochSecond(1797107000L, nanos);
+            var original = new LocalBranchChanges.Change(UUID.randomUUID(), null, "commit",
+                    LocalBranchChanges.State.COMMITTED, "ok", at);
+            var details = store.readDetails(mapper.writeValueAsString(original));
+            assertThat(mapper.convertValue(details, LocalBranchChanges.Change.class)).isEqualTo(original);
+        }
+    }
 }

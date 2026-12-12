@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jundaodsj.insightops.identity.application.ActorContext;
 import org.springframework.jdbc.core.RowMapper;
@@ -178,8 +179,10 @@ final class LocalRunStore {
         catch (JsonProcessingException e) { throw new IllegalStateException("无法读取本地执行记录。", e); }
     }
 
-    private Map<String, Object> readDetails(String value) {
-        try { return json.readValue(value, new TypeReference<>() {}); }
+    Map<String, Object> readDetails(String value) {
+        // JSONB stores decimal seconds exactly. A Double round trip loses receipt nanoseconds.
+        try { return json.readerFor(new TypeReference<Map<String, Object>>() {})
+                .with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).readValue(value); }
         catch (JsonProcessingException e) { throw new IllegalStateException("无法读取本地工具和模型记录。", e); }
     }
 

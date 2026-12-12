@@ -145,6 +145,7 @@ final class LocalBranchChanges {
             throw conflict(reverse ? "撤销与分支上的现有改动冲突，请先查看相关文件。" :
                     "累计补丁与目标分支上的改动冲突，请选择兼容的提交后重新预览。");
         }
+        if (!reverse) archive.verifyGate(run, store, tree);
         var paths = workspaces.changedPaths(root, "HEAD", LocalProcess.ACTIVE);
         if (paths.isEmpty()) throw conflict("目标分支没有产生可提交的文件改动。");
         var plan = new Plan(selection.repository(), branch.name(), branch.revision(), tree, run.patchSha256(), selection.rollbackOf());

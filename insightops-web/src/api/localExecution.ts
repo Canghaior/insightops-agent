@@ -47,7 +47,29 @@ export interface LocalOverview {
   runs: LocalRun[]
 }
 
-export interface LocalExecutionDetail { run: LocalRun; events: LocalRunEvent[] }
+export type VerificationState = 'NOT_RUN' | 'BLOCKED' | 'FAILED' | 'PASSED'
+export interface LocalVerification {
+  required: 'STARTUP' | 'HTTP' | 'BUSINESS'
+  status: VerificationState
+  reason: string
+  evidenceSha256: string
+  rows: Array<Record<'compile' | 'tests' | 'startup' | 'http' | 'business' | 'status', VerificationState> & {
+    reason: string
+    observation: {
+      label: string
+      sampleId: string
+      candidate: boolean
+      sourceRevision: string
+      runtime?: {
+        httpCode: number | null
+        measurements?: Record<string, string>
+        checks?: Record<string, boolean>
+      } | null
+    }
+  }>
+}
+
+export interface LocalExecutionDetail { run: LocalRun; events: LocalRunEvent[]; verification?: LocalVerification | null }
 
 export interface GitBranch { name: string; revision: string; checkedOut: boolean }
 export interface GitSelection { repository: string; branch: string; rollbackOf?: string | null }

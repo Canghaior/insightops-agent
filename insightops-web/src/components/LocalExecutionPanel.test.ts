@@ -11,9 +11,10 @@ const input = { requestId: 'request', workspace: 'amount', sourceRevision: 'a'.r
   modelChoice: 'gpt-6.2-astra', instruction: '拒绝零金额', writeScopes: ['src/main/'] }
 const run = { id: 'saved', status: 'SUCCEEDED', input, finishedAt: time, createdAt: time, baselineVersion: 1 }
 let host: HTMLElement, app: App, history: boolean, saved: Record<string, unknown> | undefined
+let verification: unknown
 let events: unknown[]
 beforeEach(() => {
-  events = []; history = false; saved = undefined
+  verification = null; events = []; history = false; saved = undefined
   apiClient.defaults.adapter = async config => {
     let data: unknown
     if (config.url?.endsWith('/local-execution')) {
@@ -22,7 +23,7 @@ beforeEach(() => {
     } else if (config.method === 'post') {
       saved = JSON.parse(config.data)
       data = run
-    } else data = { run, events }
+    } else data = { run, events, verification }
     return { config, data: { data }, headers: {}, status: 200, statusText: 'OK' }
   }
 })
@@ -183,4 +184,16 @@ it('continues a saved limited run in the same task and shows the delta beside th
   expect(host.querySelector('[aria-label="本轮补丁"]')?.textContent).toBe('+本轮变更')
   button('查看上轮').click(); await settle()
   expect(host.querySelector('article')?.textContent).toContain('已达到试改阶段的模型轮次上限')
+})
+
+it('shows the separate startup failure and the four replay states despite candidate test success', async () => {
+  history = true
+  verification = { required: 'HTTP', status: 'FAILED', reason: '启动失败', evidenceSha256: 'f'.repeat(64),
+    rows: [{ compile: 'PASSED', tests: 'PASSED', startup: 'FAILED', http: 'BLOCKED', business: 'NOT_RUN',
+      status: 'FAILED', observation: { candidate: true, sampleId: 'sample', label: '固定样例', sourceRevision: 'abcd' } }] }
+  await open('src/main/')
+  const panel = host.querySelector('[aria-label="分层验证"]')!
+  expect(panel.textContent).toContain('启动失败')
+  expect([...panel.querySelectorAll('td')].map(cell => cell.textContent.trim()))
+    .toEqual(['通过', '通过', '失败', '受阻', '未运行', '失败'])
 })

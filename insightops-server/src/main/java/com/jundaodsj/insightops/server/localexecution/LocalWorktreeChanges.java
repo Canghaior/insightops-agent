@@ -112,7 +112,8 @@ final class LocalWorktreeChanges {
         try (var scratch = workspaces.scratch()) {
             var baseline = workspaces.checkout(archive.workspace(run.id()), run.input().sourceRevision(),
                     scratch.directory().resolve("repo"), LocalProcess.ACTIVE);
-            workspaces.applyPatch(baseline, patch, false, LocalProcess.ACTIVE);
+            String result = workspaces.applyPatch(baseline, patch, false, LocalProcess.ACTIVE);
+            archive.verifyGate(run, store, result);
             var changes = workspaces.stagedTextChanges(baseline);
             if (changes.isEmpty()) throw conflict("本次试改没有可写入的文件改动。");
             return new Prepared(files.inspect(changes), new String(patch, StandardCharsets.UTF_8));

@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { RouteLocationRaw } from 'vue-router'
 import { displayTime, evidenceError } from '@/api/buildEvidence'
 import type { TaskFields } from '@/api/reportTasks'
+import LocalVerificationPanel from './LocalVerificationPanel.vue'
 import LocalGitApplication from './LocalGitApplication.vue'
 import LocalWorktreeApplication from './LocalWorktreeApplication.vue'
 import { cancelLocalExecution, continueLocalExecution, fetchLocalEvidence, fetchLocalExecution, fetchLocalPatch, localExecutionOverview,
@@ -59,6 +60,7 @@ const canContinue = computed(() => overview.value?.taskReady && current.value?.r
 const builds = computed(() => current.value?.events.filter(event => event.type === 'BUILD') ?? [])
 const testedCandidate = computed(() => {
   const run = current.value?.run
+  if (current.value?.verification && current.value.verification.status !== 'PASSED') return undefined
   if (run?.status !== 'SUCCEEDED' || !run.verificationId || !run.patchSha256) return undefined
   return [...builds.value].reverse().find(event => event.details.passed === true && event.details.sourcePatchSha256 === run.patchSha256
     && typeof event.details.build === 'string' && event.details.build.startsWith('candidate-'))
@@ -279,6 +281,7 @@ function written(event: LocalRunEvent) {
         <p v-if="stopped" class="round-limit">{{ stopped }}</p>
         <p v-if="note">{{ note }}</p>
       </div>
+      <LocalVerificationPanel v-if="current.verification" :gate="current.verification" />
       <p class="revision">
         <span>{{ current.run.baselineVersion ? '任务基线 v' + current.run.baselineVersion : 'Git 基线' }}</span>
         · {{ toolchainLabels[current.run.input.buildPlan?.toolchain ?? 'MAVEN'] }}

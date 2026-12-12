@@ -233,7 +233,7 @@ final class LocalEngineeringRuns {
 
     Detail detail(ActorContext actor, UUID report, UUID task, UUID run) {
         var found = lookup(actor, report, task, run);
-        return new Detail(found, store.events(run));
+        return store.detail(found);
     }
 
     Run cancel(ActorContext actor, UUID report, UUID task, UUID run) {

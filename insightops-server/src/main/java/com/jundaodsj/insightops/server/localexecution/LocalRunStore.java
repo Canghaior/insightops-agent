@@ -55,7 +55,8 @@ final class LocalRunStore {
     }
 
     record Event(long sequence, String type, String message, Map<String, Object> details, Instant createdAt) {}
-    record Detail(Run run, List<Event> events) {}
+    record Detail(Run run, List<Event> events, LocalVerification verification,
+                  @com.fasterxml.jackson.annotation.JsonIgnore String verificationDocument) {}
 
     private static final String SCOPE = "report_id = :report AND task_version_id = :task AND actor_id = :actor AND workspace_id = :workspace";
     private final JdbcClient jdbc;
@@ -155,11 +156,36 @@ final class LocalRunStore {
         return query.query((row, index) -> read(row.getString("details"), result)).optional();
     }
 
+    LocalVerification verification(Run run) {
+        return LocalVerification.inspect(run, pin(run), json);
+    }
+
+    Detail detail(Run run) {
+        var pin = pin(run);
+        return new Detail(run, events(run.id()), LocalVerification.inspect(run, pin, json),
+                pin == null ? null : pin.document());
+    }
+
+    private LocalVerification.Pin pin(Run run) {
+        return jdbc.sql("""
+                SELECT required_stage, evidence_sha256, evidence FROM local_task_verification
+                 WHERE report_id = :report AND task_version_id = :task
+                """).param("report", run.reportId()).param("task", run.taskVersionId())
+                .query((r, i) -> new LocalVerification.Pin(LocalVerification.Stage.valueOf(r.getString(1)),
+                        r.getString(2), r.getString(3))).optional().orElse(null);
+    }
+
     boolean passedCandidate(UUID id, String sha) {
         return jdbc.sql("""
-                SELECT EXISTS (SELECT 1 FROM local_engineering_event
-                    WHERE run_id = :id AND event_type = 'BUILD' AND details->>'passed' = 'true'
-                    AND details->>'build' LIKE 'candidate-%' AND details->>'sourcePatchSha256' = :sha)
+                SELECT EXISTS (SELECT 1 FROM (
+                    SELECT details FROM local_engineering_event
+                    WHERE run_id = :id AND event_type = 'BUILD'
+                    AND details->>'build' LIKE 'candidate-%' AND details->>'sourcePatchSha256' = :sha
+                    ORDER BY sequence DESC LIMIT 1
+                ) latest WHERE details->>'passed' = 'true' AND details->>'end' = 'EXITED'
+                    AND details->>'exitCode' = '0' AND details->>'issue' = ''
+                    AND details->'counts'->>'passed' ~ '^[1-9][0-9]*$'
+                    AND details->'counts'->>'errors' = '0' AND details->'counts'->>'failures' = '0')
                 """).param("id", id).param("sha", sha).query(Boolean.class).single();
     }
 

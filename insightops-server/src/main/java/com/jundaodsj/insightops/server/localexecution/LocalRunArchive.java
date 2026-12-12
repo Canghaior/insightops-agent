@@ -46,7 +46,19 @@ final class LocalRunArchive {
                 !store.passedCandidate(run.id(), run.patchSha256())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "请先在试改中取得该累计补丁的通过结果。");
         }
+        verifyGate(run, store, null);
         return patch(run);
+    }
+
+    void verifyGate(LocalRunStore.Run run, LocalRunStore store, String resultTree) {
+        var gate = store.verification(run);
+        if (gate == null) return;
+        if (gate.status() != LocalVerification.State.PASSED) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "任务验证未通过。" + gate.reason());
+        }
+        if (resultTree != null && !resultTree.equals(gate.resultTree())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "目标结果树与已验证的代码不一致。");
+        }
     }
 
     byte[] roundPatch(UUID id, String sha) throws IOException {
@@ -86,6 +98,14 @@ final class LocalRunArchive {
             byte[] trace = json.writerWithDefaultPrettyPrinter().writeValueAsBytes(detail);
             long total = trace.length;
             item(zip, "execution.json", trace, manifest);
+            if (detail.verificationDocument() != null) {
+                byte[] source = detail.verificationDocument().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                if (!LocalWorkspaces.sha(source).equals(detail.verification().evidenceSha256())) {
+                    throw new IOException("任务验证原件的 SHA-256 不一致。");
+                }
+                total += source.length;
+                item(zip, "verification.json", source, manifest);
+            }
             for (Path path : files) {
                 if (!ordinary(path) || (total += Files.size(path)) > MAX_TOTAL_BYTES) {
                     throw new IOException("运行原件超出交接包大小或路径范围。");

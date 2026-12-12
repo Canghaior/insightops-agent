@@ -212,6 +212,16 @@ final class BuildEvidenceDocuments {
         var observed = reactorSummary(source);
         Map<String, Integer> names = new HashMap<>();
         for (var module : declared) names.merge(module.projectName(), 1, Integer::sum);
+        int undeclared = 0;
+        for (String project : new java.util.TreeSet<>(observed.states().keySet())) {
+            if (names.containsKey(project)) continue;
+            if (++undeclared <= 32) {
+                String label = project.substring(0, Math.min(180, project.length()));
+                warnings.add("Reactor 项目 " + label + " 未在模块清单声明，状态 " + observed.states().get(project)
+                        + "。无法核对该项目的 XML 覆盖。");
+            }
+        }
+        if (undeclared > 32) warnings.add("未声明的 Reactor 项目共 " + undeclared + " 个，仅列出前 32 个。");
         var modules = new ArrayList<Module>();
         for (var module : declared) {
             ModuleState state = names.get(module.projectName()) == 1
@@ -227,15 +237,33 @@ final class BuildEvidenceDocuments {
             if (state == ModuleState.UNKNOWN) {
                 warnings.add("模块 " + module.path() + " 缺少可唯一对应的 Reactor 状态。");
             }
-            boolean noTests = state == ModuleState.SUCCESS && (cases == null || cases.isEmpty())
-                    && observed.noTests().contains(module.projectName());
-            modules.add(new Module(module.path(), module.projectName(), module.selected(), state,
-                    cases == null ? null : Counts.from(cases), noTests));
+            boolean matched = state == ModuleState.SUCCESS || state == ModuleState.FAILURE;
+            boolean noTests = matched && observed.noTests().contains(module.projectName());
+            Counts reported = matched ? observed.totals().get(module.projectName()) : null;
+            var result = new Module(module.path(), module.projectName(), module.selected(), state,
+                    cases == null ? null : Counts.from(cases), noTests, reported);
+            if (result.disagreesWithLog()) {
+                String summary = noTests ? "无测试" : describe(reported);
+                String xml = cases == null ? "未提供" : describe(result.counts());
+                warnings.add("模块 " + module.path() + " 覆盖不一致。Surefire 日志 " + summary + "，XML " + xml
+                        + "。请核对同次构建的测试原件，不能将未匹配的失败视为通过。");
+            } else if (matched && observed.ambiguous().contains(module.projectName())) {
+                warnings.add("模块 " + module.path() + " 存在多份或冲突的 Surefire 总结，无法唯一核对 XML。");
+            } else if (matched && cases != null && reported == null && !noTests) {
+                warnings.add("模块 " + module.path() + " 缺少可唯一归属的 Surefire 总结，XML 计数未与日志核实。");
+            }
+            modules.add(result);
         }
         return List.copyOf(modules);
     }
 
-    private record ReactorSummary(Map<String, ModuleState> states, Set<String> noTests) {}
+    private static String describe(Counts c) {
+        return "%d 项（通过 %d，失败 %d，报错 %d，跳过 %d）"
+                .formatted(c.total(), c.passed(), c.failures(), c.errors(), c.skipped());
+    }
+
+    private record ReactorSummary(Map<String, ModuleState> states, Set<String> noTests,
+                                  Map<String, Counts> totals, Set<String> ambiguous) {}
     private static ReactorSummary reactorSummary(String source) {
         var states = new HashMap<String, ModuleState>();
         var duplicateNames = new HashSet<String>();
@@ -258,14 +286,16 @@ final class BuildEvidenceDocuments {
             }
         }
         duplicateNames.forEach(states::remove);
-        return new ReactorSummary(states, noTestModules(source));
+        return surefireSummary(states, source);
     }
 
-    private static Set<String> noTestModules(String source) {
+    private static ReactorSummary surefireSummary(Map<String, ModuleState> states, String source) {
         // Maven serial output identifies the project for a Surefire goal by its preceding Building line.
-        if (source.contains("MultiThreadedBuilder")) return Set.of();
+        if (source.contains("MultiThreadedBuilder")) return new ReactorSummary(states, Set.of(), Map.of(), Set.of());
+        var totals = new HashMap<String, Counts>();
+        var ambiguous = new HashSet<String>();
+        var projects = new HashSet<String>();
         var noTests = new HashSet<String>();
-        var observedTests = new HashSet<String>();
         String project = null;
         boolean surefire = false;
         for (String raw : source.lines().toList()) {
@@ -274,17 +304,27 @@ final class BuildEvidenceDocuments {
             if (line.startsWith("[INFO] Building ")) {
                 var building = REACTOR_PROJECT.matcher(line);
                 project = building.matches() ? building.group(1) : null;
+                if (project != null && !projects.add(project)) ambiguous.add(project);
                 surefire = false;
             } else if (line.startsWith("[INFO] --- ")) {
                 surefire = SUREFIRE_GOAL.matcher(line).matches();
             } else if (surefire && project != null) {
                 if (line.equals("[INFO] No tests to run.")) noTests.add(project);
                 var count = LOG_COUNTS.matcher(line);
-                if (count.matches() && Integer.parseInt(count.group(1)) > 0) observedTests.add(project);
+                if (count.matches() && totals.putIfAbsent(project, parseCounts(count)) != null) ambiguous.add(project);
             }
         }
-        noTests.removeAll(observedTests);
-        return noTests;
+        noTests.stream().filter(p -> totals.containsKey(p) && totals.get(p).total() > 0).forEach(ambiguous::add);
+        ambiguous.forEach(totals::remove);
+        noTests.removeAll(ambiguous);
+        return new ReactorSummary(states, noTests, totals, ambiguous);
+    }
+
+    private static Counts parseCounts(java.util.regex.Matcher count) {
+        int n = Integer.parseInt(count.group(1)), f = Integer.parseInt(count.group(2));
+        int e = Integer.parseInt(count.group(3)), s = Integer.parseInt(count.group(4));
+        if (f + e + s > n) throw new IllegalArgumentException("Maven 日志中的测试总结计数互相矛盾。");
+        return new Counts(n - f - e - s, f, e, s);
     }
 
     private static LogFacts log(String source, List<String> warnings, boolean reactor) {
@@ -305,10 +345,8 @@ final class BuildEvidenceDocuments {
             if (count.matches()) {
                 if (count.group(5) != null && Integer.parseInt(count.group(5)) > 0)
                     throw new IllegalArgumentException("Maven 测试总结报告了 flaky 重跑结果，暂不支持按普通单次测试进行对照。");
-                int n = Integer.parseInt(count.group(1)), f = Integer.parseInt(count.group(2));
-                int e = Integer.parseInt(count.group(3)), s = Integer.parseInt(count.group(4));
-                if (f + e + s > n) throw new IllegalArgumentException("Maven 日志中的测试总结计数互相矛盾。");
-                if (!reactor) summary = new Counts(n - f - e - s, f, e, s);
+                var parsed = parseCounts(count);
+                if (!reactor) summary = parsed;
                 totals++;
             }
             if (line.equals("[INFO] BUILD SUCCESS") || line.equals("[INFO] BUILD FAILURE")) {

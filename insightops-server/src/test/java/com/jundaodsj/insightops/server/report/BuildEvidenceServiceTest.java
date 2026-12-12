@@ -395,4 +395,47 @@ class BuildEvidenceServiceTest {
                 .withMessageContaining("commands.json");
         verify(store,never()).insert(any(),any(),any(),any(),any());
     }
+
+    private Batch inspectModule(String prefix, String summary) {
+        String declarations = """
+                ,"modules":[{"path":"engine","projectName":"Demo Engine","selected":true}]
+                """;
+        String log = prefix + """
+                [INFO] Building Demo Engine 1.2 [1/2]
+                [INFO] --- surefire:3.5.6:test (default-test) @ engine ---
+                """ + summary + """
+
+                [INFO] Reactor Summary:
+                [INFO] Demo Engine ............. FAILURE [ 0.02 s]
+                [INFO] Unlisted Project ........ SKIPPED
+                [INFO] BUILD FAILURE
+                """;
+        return service.inspectBatch(actor, report, declaration(declarations),
+                Map.of("moduleXml0", List.of(data("moduleXml0", "TEST-demo.xml", xml("demo", "/work/engine"))),
+                        "mavenLog", List.of(data("mavenLog", "maven.log", log))));
+    }
+
+    @Test void reportsModuleConflictWithoutInventingFailedXmlOrOverwritingSelection() {
+        var batch = inspectModule("", "[ERROR] Tests run: 2, Failures: 0, Errors: 1, Skipped: 0");
+        var module = batch.modules().getFirst();
+        assertThat(module.counts()).isEqualTo(new Counts(1, 0, 0, 0));
+        assertThat(module.surefireCounts()).isEqualTo(new Counts(1, 0, 1, 0));
+        assertThat(module.disagreesWithLog()).isTrue();
+        assertThat(batch.warnings()).anyMatch(s -> s.contains("engine 覆盖不一致") && s.contains("报错 1"))
+                .anyMatch(s -> s.contains("Unlisted Project") && s.contains("未在模块清单声明"));
+        assertThat(batch.cases()).hasSize(1);
+        assertThat(inspectModule("", "[INFO] No tests to run.").modules().getFirst().disagreesWithLog()).isTrue();
+    }
+
+    @Test void ambiguousOrParallelLogCannotBeUsedAsModuleCounts() {
+        String totals = "[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0";
+        assertThat(inspectModule("", totals).modules().getFirst().disagreesWithLog()).isFalse();
+        assertThat(inspectModule("[INFO] Using MultiThreadedBuilder\n", totals)
+                .modules().getFirst().surefireCounts()).isNull();
+        var multiple = inspectModule("", totals + "\n" + totals);
+        assertThat(multiple.modules().getFirst().surefireCounts()).isNull();
+        assertThat(multiple.warnings()).anyMatch(s -> s.contains("无法唯一核对"));
+        assertThat(inspectModule("", totals + ", Time elapsed: 0.02 s -- in suite")
+                .modules().getFirst().surefireCounts()).isNull();
+    }
 }

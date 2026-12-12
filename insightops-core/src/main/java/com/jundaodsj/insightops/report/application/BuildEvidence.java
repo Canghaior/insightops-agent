@@ -47,7 +47,17 @@ public final class BuildEvidence {
     public record ExcludedMethod(String className, String methodName, String source) {}
     public record ModuleDeclaration(String path, String projectName, Boolean selected) {}
     public record Module(String path, String projectName, Boolean selected, ModuleState state, Counts counts,
-                         boolean noTestsReported) {}
+                         boolean noTestsReported, Counts surefireCounts) {
+        public Module(String path, String projectName, Boolean selected, ModuleState state, Counts counts,
+                      boolean noTestsReported) {
+            this(path, projectName, selected, state, counts, noTestsReported, null);
+        }
+
+        public boolean disagreesWithLog() {
+            if (noTestsReported && counts != null && counts.total() > 0) return true;
+            return surefireCounts != null && (counts == null ? surefireCounts.total() > 0 : !counts.equals(surefireCounts));
+        }
+    }
     public record EvidenceFile(UUID id, String name, FileKind kind, long size, String sha256, String modulePath) {
         public EvidenceFile(UUID id, String name, FileKind kind, long size, String sha256) {
             this(id, name, kind, size, sha256, null);

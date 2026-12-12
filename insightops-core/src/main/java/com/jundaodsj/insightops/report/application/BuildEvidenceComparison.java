@@ -101,6 +101,10 @@ public record BuildEvidenceComparison(UUID baselineId, UUID candidateId, Scope s
         String summary = "基线 XML 记录 " + leftCounts.describe() + "。候选 XML 记录 " + rightCounts.describe() + "。" + observation
                 + "可逐项匹配的身份中，" + changed + " 项状态发生变化。";
         if (ambiguous > 0) summary += "另有 " + ambiguous + " 组重复身份，仅能比较各侧次数和状态分布。";
+        if (baseline.modules().stream().anyMatch(Module::disagreesWithLog)
+                || candidate.modules().stream().anyMatch(Module::disagreesWithLog)) {
+            summary += "模块日志与 XML 覆盖不一致，不能用上述 XML 对照认定全部测试已通过或失败已消除。";
+        }
         var limits = new LinkedHashSet<String>();
         limits.add("这些数量仅覆盖已导入的 XML。未出现的方法执行情况未知，获知构建是否成功还需核对日志与退出码。");
         if (leftCounts.total() == 0 && rightCounts.total() == 0) limits.add("两份 XML 均未记录 testcase，无法比较业务回归表现。");

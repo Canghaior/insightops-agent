@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { createApp, defineComponent, type App } from 'vue'
+import { createApp, type App } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { apiClient } from '@/api/client'
@@ -22,7 +22,7 @@ afterEach(() => {
 })
 
 async function open(path: string) {
-  const Empty = defineComponent({ render: () => null })
+  const Empty = { render: () => null }
   const router = createRouter({ history: createMemoryHistory(), routes: [
     { path: '/source-projects', name: 'source-projects', component: Empty },
     { path: '/source-projects/:id', name: 'source-project', component: SourceProjectView, props: true },

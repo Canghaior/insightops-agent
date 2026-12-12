@@ -18,8 +18,10 @@ const sections = computed(() => {
 
 <template>
   <div v-if="sections.length" class="evidence-coverage" :class="{ compact }" aria-label="评估依据与验证">
-    <section v-for="section in sections" :key="section.kind" class="coverage-section" :aria-label="section.title"
-      :class="{ 'coverage-missing': section.evidence.missing }">
+    <section
+      v-for="section in sections" :key="section.kind" class="coverage-section" :aria-label="section.title"
+      :class="{ 'coverage-missing': section.evidence.missing }"
+    >
       <div class="coverage-heading"><strong>{{ section.title }}</strong><span>{{ section.evidence.label }}</span></div>
       <template v-if="!compact">
         <p>{{ section.evidence.summary }}</p>

@@ -100,8 +100,10 @@ function status(item: GitChange) {
         应用到 Git 分支
       </button>
     </div>
-    <form v-if="applying && !preview?.result.plan.rollbackOf" class="branch-form"
-      @submit.prevent="showPreview({ repository, branch })">
+    <form
+      v-if="applying && !preview?.result.plan.rollbackOf" class="branch-form"
+      @submit.prevent="showPreview({ repository, branch })"
+    >
       <div class="branch-fields">
         <label>目标仓库
           <select v-model="repository" :disabled="busy" required>
@@ -129,14 +131,18 @@ function status(item: GitChange) {
 
     <section v-if="preview" class="branch-preview" aria-label="Git 确认预览">
       <h6>{{ preview.result.plan.rollbackOf ? '回滚预览' : '应用预览' }}</h6>
-      <p>{{ preview.result.plan.repository }} / <strong>{{ preview.result.plan.branch }}</strong>
-        · 当前提交 <code>{{ short(preview.result.plan.revision) }}</code></p>
+      <p>
+        {{ preview.result.plan.repository }} / <strong>{{ preview.result.plan.branch }}</strong>
+        · 当前提交 <code>{{ short(preview.result.plan.revision) }}</code>
+      </p>
       <p v-if="preview.result.plan.rollbackOf">确认后在该分支追加撤销提交。</p>
       <template v-else>
         <p>试改候选 · {{ testToolchain }} · {{ testSummary }}</p>
-        <p>{{ preview.result.testedTree
-          ? '目标起点的文件与试改起点一致。'
-          : '目标起点有其他改动。本轮测试针对试改候选，请在目标分支复测。' }}</p>
+        <p>
+          {{ preview.result.testedTree
+            ? '目标起点的文件与试改起点一致。'
+            : '目标起点有其他改动。本轮测试针对试改候选，请在目标分支复测。' }}
+        </p>
       </template>
       <ul aria-label="目标分支将改动的文件">
         <li v-for="path in preview.result.paths" :key="path"><code>{{ path }}</code></li>
@@ -149,8 +155,12 @@ function status(item: GitChange) {
         <button type="button" class="send-button" :disabled="busy" @click="confirm">
           {{ preview.result.plan.rollbackOf ? '确认回滚' : '确认应用' }}
         </button>
-        <button v-if="preview.result.plan.rollbackOf" type="button" class="text-button"
-          :disabled="busy" @click="resetPreview(); applying = false">取消回滚</button>
+        <button
+          v-if="preview.result.plan.rollbackOf" type="button" class="text-button"
+          :disabled="busy" @click="resetPreview(); applying = false"
+        >
+          取消回滚
+        </button>
       </div>
     </section>
     <p v-if="busy" role="status">{{ pending }}</p>
@@ -163,8 +173,12 @@ function status(item: GitChange) {
           <div><strong>{{ status(item) }}</strong> · {{ item.plan.repository }} / {{ item.plan.branch }} · {{ displayTime(item.recordedAt) }}</div>
           <p v-if="item.state === 'COMMITTED'"><code>{{ short(item.plan.revision) }}</code> → <code>{{ short(item.commit) }}</code></p>
           <p v-else>{{ item.message }}</p>
-          <button v-if="canRollback(item)" type="button" class="secondary-button" :disabled="busy"
-            @click="showPreview({ repository: item.plan.repository, branch: item.plan.branch, rollbackOf: item.id })">预览回滚</button>
+          <button
+            v-if="canRollback(item)" type="button" class="secondary-button" :disabled="busy"
+            @click="showPreview({ repository: item.plan.repository, branch: item.plan.branch, rollbackOf: item.id })"
+          >
+            预览回滚
+          </button>
           <button v-if="item.state === 'PENDING'" type="button" class="text-button" :disabled="busy" @click="loadHistory">刷新应用记录</button>
         </li>
       </ul>

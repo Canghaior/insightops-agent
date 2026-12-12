@@ -278,14 +278,24 @@ function written(event: LocalRunEvent) {
         · {{ current.run.input.modelChoice }} · <code>{{ current.run.input.sourceRevision }}</code>
       </p>
       <div v-if="current.run.input.continuation || current.run.canContinue" class="actions">
-        <button v-if="current.run.input.continuation" type="button" class="secondary-button"
-          @click="inspect(current.run.input.continuation.runId)">查看上轮</button>
-        <button v-if="current.run.canContinue" type="button" class="send-button" :disabled="busy || !canContinue"
-          :aria-expanded="editingContinuation" @click="editingContinuation = !editingContinuation">继续试改</button>
+        <button
+          v-if="current.run.input.continuation" type="button" class="secondary-button"
+          @click="inspect(current.run.input.continuation.runId)"
+        >
+          查看上轮
+        </button>
+        <button
+          v-if="current.run.canContinue" type="button" class="send-button" :disabled="busy || !canContinue"
+          :aria-expanded="editingContinuation" @click="editingContinuation = !editingContinuation"
+        >
+          继续试改
+        </button>
       </div>
       <form v-if="editingContinuation" class="continue-form" aria-label="继续试改" @submit.prevent="resume">
-        <label>续跑说明 <textarea v-model="continuationInstruction" :maxlength="6000" rows="3"
-          placeholder="填写这轮接着改什么，留空沿用上一轮指令。" /></label>
+        <label>续跑说明 <textarea
+          v-model="continuationInstruction" :maxlength="6000" rows="3"
+          placeholder="填写这轮接着改什么，留空沿用上一轮指令。"
+        /></label>
         <p class="hint">从第 {{ round(current.run) }} 轮保存的补丁开始，沿用该轮的写入范围、模型和测试方案。</p>
         <button type="submit" class="send-button" :disabled="busy || !canContinue">开始下一轮</button>
       </form>
@@ -338,10 +348,12 @@ function written(event: LocalRunEvent) {
         :task-version-id="taskVersionId"
         :run-id="current.run.id"
       />
-      <LocalGitApplication v-if="testedCandidate" :key="current.run.id" :report-id="reportId"
+      <LocalGitApplication
+        v-if="testedCandidate" :key="current.run.id" :report-id="reportId"
         :task-version-id="taskVersionId" :run-id="current.run.id" :repositories="overview.workspaces"
         :test-toolchain="toolchainLabels[current.run.input.buildPlan?.toolchain ?? 'MAVEN']"
-        :test-summary="buildSummary(testedCandidate)" />
+        :test-summary="buildSummary(testedCandidate)"
+      />
     </article>
   </section>
 </template>

@@ -87,15 +87,17 @@ function downloadArchive() {
     <form v-if="importing" @submit.prevent="submit(!!preview)">
       <fieldset :disabled="busy || packing">
         <legend>导入一个模块</legend>
-        <div class="versions"><button type="button" :aria-pressed="mode === 'file'" @click="changeMode('file')">已有 POM 或工程包</button>
-          <button type="button" :aria-pressed="mode === 'directory'" @click="changeMode('directory')">选择本机模块目录</button></div>
+        <div class="versions">
+          <button type="button" :aria-pressed="mode === 'file'" @click="changeMode('file')">已有 POM 或工程包</button>
+          <button type="button" :aria-pressed="mode === 'directory'" @click="changeMode('directory')">选择本机模块目录</button>
+        </div>
         <template v-if="mode === 'file'">
-        <label>工程原件 <input type="file" accept=".xml,.zip" required :aria-invalid="!!fileError" aria-describedby="baseline-file-help" @change="pick" /></label>
-        <small id="baseline-file-help">先选一个 Maven 模块的根 POM。POM 可以保留自定义的 .xml 文件名。手头是普通源码 ZIP 时，先解压再选根 POM。</small>
-        <details>
-          <summary>规范 ZIP 需要哪些文件</summary>
-          <small>使用 scripts/maven_baseline_pack.py 生成 v1 工程包，包含 baseline.json、sources/pom.xml 和 evidence/extractor.json。可随包带入该模块的构建记录。评估读取该版本的结构化事实，原件可单独下载。</small>
-        </details>
+          <label>工程原件 <input type="file" accept=".xml,.zip" required :aria-invalid="!!fileError" aria-describedby="baseline-file-help" @change="pick" /></label>
+          <small id="baseline-file-help">先选一个 Maven 模块的根 POM。POM 可以保留自定义的 .xml 文件名。手头是普通源码 ZIP 时，先解压再选根 POM。</small>
+          <details>
+            <summary>规范 ZIP 需要哪些文件</summary>
+            <small>使用 scripts/maven_baseline_pack.py 生成 v1 工程包，包含 baseline.json、sources/pom.xml 和 evidence/extractor.json。可随包带入该模块的构建记录。评估读取该版本的结构化事实，原件可单独下载。</small>
+          </details>
         </template>
         <ModuleBaselinePicker v-else :key="systemId" :system-id="systemId" :label="label" @change="file = null; invalidate()" @ready="packed" @busy="packing = $event" />
         <p v-if="fileError" role="alert">{{ fileError }}</p>

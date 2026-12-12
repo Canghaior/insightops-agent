@@ -79,33 +79,37 @@ async function save() {
     <button v-if="!composing" class="secondary-button" type="button" @click="begin">核对一条建议</button>
     <p v-if="error" role="alert">{{ error }} <button type="button" class="text-button" @click="refresh">重读记录</button></p>
     <p v-if="loading" role="status">读取核对记录…</p>
-    <form v-if="composing" @submit.prevent="save"><fieldset :disabled="saving">
-      <label>原回答中的建议<select v-model.number="selected" required><option v-for="item in lines" :key="item.line" :value="item.line">第 {{ item.line }} 行 · {{ item.body.slice(0, 110) }}</option></select></label>
-      <blockquote>{{ lines.find(item => item.line === selected)?.body }}</blockquote>
-      <template v-if="baseline">
-        <label>冻结工程原件<select v-model="draft.path"><option value="">未关联工程位置</option><option v-for="f in baseline.content.evidence.files" :key="f.path" :value="f.path">{{ f.path }}</option></select></label>
-        <label v-if="draft.path">原件行号<input v-model.number="draft.codeLine" type="number" min="1" step="1" required /></label>
-        <a v-if="draft.path" :href="originalUrl(baseline.baseline.systemId, baseline.baseline.id, draft.path)" target="_blank" rel="noopener">打开冻结工程原件</a>
-      </template>
-      <label>外部资料<select v-model="draft.source"><option value="">未引用外部资料</option><option v-for="s in sources" :key="s.label" :value="s.label">[{{ s.label }}] {{ s.title }} · {{ s.versionLabel || '未标版本' }}</option></select></label>
-      <template v-if="selectedSource">
-        <a v-if="safeSource(selectedSource.url)" :href="safeSource(selectedSource.url)" target="_blank" rel="noopener">打开 {{ selectedSource.heading || selectedSource.title }}</a>
-        <blockquote v-for="p in passages" :key="p.text">{{ p.text }}</blockquote>
-        <p v-if="!passages.length">这条引用没有可对照的冻结原文。</p>
-        <label v-else>用于核对的原文摘录<textarea v-model="draft.quotation" maxlength="1200" rows="2" /></label>
-      </template>
-      <label>你对依据的判断<select v-model="draft.verdict"><option v-for="(label,key) in verdicts" :key="key" :value="key">{{ label }}</option></select></label>
-      <label>理由<textarea v-model="draft.reason" required maxlength="1500" rows="2" placeholder="这段原文或工程代码能说明什么？还缺什么？" /></label>
-      <label>可区分前后行为的验收用例<textarea v-model="draft.test" required maxlength="1000" rows="2" /></label>
-      <label>关联本报告的实际验证版本<select v-model="draft.verificationId"><option :value="null">尚未关联</option><option v-for="v in verifications" :key="v.id" :value="v.id">{{ v.fields.question }} · v{{ v.version }} · {{ executions[v.fields.status] }}</option></select></label>
-      <div><button class="send-button" type="submit">保存核对记录</button> <button type="button" class="text-button" @click="composing = false">取消</button></div>
-    </fieldset></form>
+    <form v-if="composing" @submit.prevent="save">
+      <fieldset :disabled="saving">
+        <label>原回答中的建议<select v-model.number="selected" required><option v-for="item in lines" :key="item.line" :value="item.line">第 {{ item.line }} 行 · {{ item.body.slice(0, 110) }}</option></select></label>
+        <blockquote>{{ lines.find(item => item.line === selected)?.body }}</blockquote>
+        <template v-if="baseline">
+          <label>冻结工程原件<select v-model="draft.path"><option value="">未关联工程位置</option><option v-for="f in baseline.content.evidence.files" :key="f.path" :value="f.path">{{ f.path }}</option></select></label>
+          <label v-if="draft.path">原件行号<input v-model.number="draft.codeLine" type="number" min="1" step="1" required /></label>
+          <a v-if="draft.path" :href="originalUrl(baseline.baseline.systemId, baseline.baseline.id, draft.path)" target="_blank" rel="noopener">打开冻结工程原件</a>
+        </template>
+        <label>外部资料<select v-model="draft.source"><option value="">未引用外部资料</option><option v-for="s in sources" :key="s.label" :value="s.label">[{{ s.label }}] {{ s.title }} · {{ s.versionLabel || '未标版本' }}</option></select></label>
+        <template v-if="selectedSource">
+          <a v-if="safeSource(selectedSource.url)" :href="safeSource(selectedSource.url)" target="_blank" rel="noopener">打开 {{ selectedSource.heading || selectedSource.title }}</a>
+          <blockquote v-for="p in passages" :key="p.text">{{ p.text }}</blockquote>
+          <p v-if="!passages.length">这条引用没有可对照的冻结原文。</p>
+          <label v-else>用于核对的原文摘录<textarea v-model="draft.quotation" maxlength="1200" rows="2" /></label>
+        </template>
+        <label>你对依据的判断<select v-model="draft.verdict"><option v-for="(label,key) in verdicts" :key="key" :value="key">{{ label }}</option></select></label>
+        <label>理由<textarea v-model="draft.reason" required maxlength="1500" rows="2" placeholder="这段原文或工程代码能说明什么？还缺什么？" /></label>
+        <label>可区分前后行为的验收用例<textarea v-model="draft.test" required maxlength="1000" rows="2" /></label>
+        <label>关联本报告的实际验证版本<select v-model="draft.verificationId"><option :value="null">尚未关联</option><option v-for="v in verifications" :key="v.id" :value="v.id">{{ v.fields.question }} · v{{ v.version }} · {{ executions[v.fields.status] }}</option></select></label>
+        <div><button class="send-button" type="submit">保存核对记录</button> <button type="button" class="text-button" @click="composing = false">取消</button></div>
+      </fieldset>
+    </form>
     <article v-for="r in records" :key="r.id">
       <strong>{{ verdicts[r.draft.verdict] }} · 人工核对</strong> · 原回答第 {{ r.draft.answerLine }} 行
       <blockquote>{{ r.evidence.claim }}</blockquote>
       <p v-if="r.draft.path">工程依据 · {{ r.draft.path }}:{{ r.draft.codeLine }} <code>{{ r.evidence.code }}</code></p>
-      <p v-if="r.draft.source">外部依据 · [{{ r.draft.source }}] {{ r.evidence.sourceVersion || '版本未标注' }}
-        <a v-if="safeSource(r.evidence.sourceUrl)" :href="safeSource(r.evidence.sourceUrl)" target="_blank" rel="noopener">打开来源</a></p>
+      <p v-if="r.draft.source">
+        外部依据 · [{{ r.draft.source }}] {{ r.evidence.sourceVersion || '版本未标注' }}
+        <a v-if="safeSource(r.evidence.sourceUrl)" :href="safeSource(r.evidence.sourceUrl)" target="_blank" rel="noopener">打开来源</a>
+      </p>
       <blockquote v-if="r.draft.quotation">{{ r.draft.quotation }}</blockquote>
       <p>{{ r.draft.reason }}</p><p>验收用例 · {{ r.draft.test }}</p>
       <p v-if="r.draft.verificationId"><a :href="'#verification-' + r.draft.verificationId">查看关联验证版本</a> · {{ r.evidence.observation || '该版本尚无实际观察' }}</p>

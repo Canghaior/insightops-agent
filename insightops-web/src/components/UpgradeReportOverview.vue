@@ -91,8 +91,10 @@ const buildLabel = (outcome: string | null) => outcome === 'FAILURE' ? '构建�
         </li>
       </ul>
     </article>
-    <RouterLink v-if="overview?.reusedFromReportId" class="verification-link"
-      :to="{ name: 'reports', query: { reportId: overview.reusedFromReportId }, hash: '#task-build-evidence' }">
+    <RouterLink
+      v-if="overview?.reusedFromReportId" class="verification-link"
+      :to="{ name: 'reports', query: { reportId: overview.reusedFromReportId }, hash: '#task-build-evidence' }"
+    >
       沿用同一基线和版本范围的历史验证 · 查看原报告及原件
     </RouterLink>
     <a v-else-if="reviewAccess === 'open'" class="verification-link" href="#task-build-evidence">{{ overview?.hasMore ? '查看全部工程证据' : '查看验证记录与原件' }}</a>

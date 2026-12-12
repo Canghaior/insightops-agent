@@ -251,8 +251,12 @@ onMounted(async () => {
 
 <template>
   <section class="upgrade-page">
-    <RouterLink v-if="typeof route.query.sourceProjectId === 'string'" class="back"
-      :to="{ name: 'source-project', params: { id: route.query.sourceProjectId } }">← 返回源码项目</RouterLink>
+    <RouterLink
+      v-if="typeof route.query.sourceProjectId === 'string'" class="back"
+      :to="{ name: 'source-project', params: { id: route.query.sourceProjectId } }"
+    >
+      ← 返回源码项目
+    </RouterLink>
     <div class="section-heading"><div><span class="eyebrow">版本变化 → 业务影响 → 验证清单</span><h2>升级评估</h2></div><RouterLink class="secondary-button" to="/runs">最近研究</RouterLink></div>
     <p class="intro">选好框架与版本，结合你的项目背景研究。完成后可直接下载带来源的 Markdown 或 PDF。</p>
     <p v-if="error" role="alert" class="error">{{ error }}</p>

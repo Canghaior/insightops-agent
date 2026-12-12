@@ -230,7 +230,7 @@ onMounted(() => props.projectReportId ? restoreSelection() : load())
           </template>
         </div>
         <EvidenceQualityPanel v-if="selectedReport.research?.evidenceQuality" :quality="selectedReport.research.evidenceQuality">
-          <template #validation v-if="reviewAccess === 'open'">
+          <template v-if="reviewAccess === 'open'" #validation>
             <p v-if="verificationSummary">{{ verificationSummary }}</p>
             <a href="#report-verification-records">查看验证记录与原件</a>
           </template>
@@ -240,9 +240,9 @@ onMounted(() => props.projectReportId ? restoreSelection() : load())
         <p v-if="reviewAccess === 'checking'" class="subtle" role="status">正在核对本报告的工程验证入口…</p>
         <p v-else-if="reviewAccess === 'error'" class="stream-error" role="alert">暂时无法核对本报告的验证入口。<button type="button" class="text-button" @click="checkReviewAccess">重试加载验证入口</button></p>
         <ReportReviewPanel
-          v-else-if="reviewAccess === 'open'" :key="selectedReport.id" :report-id="selectedReport.id" :original-answer="selectedReport.research?.answer"
-          id="report-verification-records" @loaded="updateVerificationSummary" @builds-changed="buildRevision++"
-          :report-title="selectedReport.title" :markdown="selectedReport.markdown" :baseline="frozenBaseline(selectedReport.research?.inputs)" :sources="reportSources"
+          v-else-if="reviewAccess === 'open'" id="report-verification-records" :key="selectedReport.id" :report-id="selectedReport.id"
+          :original-answer="selectedReport.research?.answer" :report-title="selectedReport.title" :markdown="selectedReport.markdown"
+          :baseline="frozenBaseline(selectedReport.research?.inputs)" :sources="reportSources" @loaded="updateVerificationSummary" @builds-changed="buildRevision++"
         />
         <p v-if="selectedReport.reportType === 'RESEARCH' && !selectedReport.research?.inputs?.engineeringBaseline">本次评估未关联工程基线。</p>
         <details open><summary>报告预览</summary><MarkdownContent :content="selectedReport.markdown" :sources="reportSources" /></details>

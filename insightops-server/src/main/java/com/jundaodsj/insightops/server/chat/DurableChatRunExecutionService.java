@@ -202,9 +202,16 @@ public class DurableChatRunExecutionService {
                     : RepositoryAnalysisTools.ANSWER_PROMPT + guardrail.systemPolicy()
                             + "\n<repository_outline>\n" + json(RepositoryAnalysisTools.initialOutline(repository))
                             + "\n</repository_outline>\n" + loopResult.systemPromptAppendix();
+            var scope = UpgradeEvidenceScope.parse(repository == null && workflow == null ? lease.userPrompt() : null);
+            systemPrompt += scope.guidance();
             Completion completion = streamAnswer(
                     lease, guard, answer, systemPrompt, lease.contextualPrompt(),
                     loopResult.planningUsage(), preparation.researchModel());
+            String review = scope.review(answer.toString());
+            if (!review.isEmpty()) {
+                answer.append(review);
+                append(lease, delta(lease, review));
+            }
             ChatSseEvent completed = completed(lease, completion.event(),
                     loopResult.sourceUrls(), loopResult.citations());
             if (!terminalService.succeed(

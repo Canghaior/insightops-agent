@@ -161,7 +161,10 @@ public class ChatStreamController {
                     HttpStatus.BAD_REQUEST,
                     "Chat input rejected by safety policy");
         }
-        List<ChatRunStore.StoredMessage> history = body.sessionId() == null
+        String inherited = body.resumeCheckpointId() == null ? null : durableChatRuns == null
+                ? "PROVIDED" : durableChatRuns.inheritedBoundary(actor, null, body.resumeCheckpointId());
+        var sources = com.jundaodsj.insightops.server.chat.ResearchScope.resolve(userMessage, body.sourceScope(), inherited);
+        List<ChatRunStore.StoredMessage> history = sources.providedOnly() || body.sessionId() == null
                 ? List.of()
                 : chatRunStore.recentMessages(actor, body.sessionId(), 20);
         ResearchModel selected;
@@ -171,6 +174,7 @@ public class ChatStreamController {
             throw new org.springframework.web.server.ResponseStatusException(HttpStatus.BAD_REQUEST, exception.getMessage());
         }
         UUID sessionId = chatRunStore.startRun(actor, runUuid, body.sessionId(), traceId, userMessage, startedAt, selected);
+        if (durableChatRuns != null) durableChatRuns.pin(actor, runUuid, sources);
         Optional<String> quickReply = ChatQuickReplyPolicy.answer(
                 userMessage, selected == null ? modelProperties.model() : selected.label());
         if (quickReply.isPresent()) {
@@ -182,7 +186,7 @@ public class ChatStreamController {
                         actor, runUuid, sessionId, traceId,
                         "SYSTEM_ADMIN".equals(account.systemRole()),
                         toolAccess(account.systemRole(), account.role()),
-                        userMessage, guardrail.contextualUserPrompt(history, userMessage),
+                        userMessage, sources.providedOnly() ? userMessage : guardrail.contextualUserPrompt(history, userMessage),
                         body.resumeCheckpointId(), startedAt);
             }
             catch (RuntimeException exception) {
@@ -232,7 +236,6 @@ public class ChatStreamController {
             return emitter;
         }
 
-        var sources = com.jundaodsj.insightops.server.chat.ResearchScope.from(userMessage);
         String researchPrompt = sources.providedOnly() ? userMessage : guardrail.contextualUserPrompt(history, userMessage);
         Optional<ReleaseToolService.ToolEvidence> toolEvidence = Optional.empty();
         Optional<KnowledgeRagService.RagEvidence> ragEvidence = Optional.empty();
@@ -805,7 +808,12 @@ public class ChatStreamController {
             @Size(max = P0ChatGuardrail.MAX_INPUT_CHARACTERS, message = "message must not exceed {max} characters")
             String message,
             UUID sessionId,
-            UUID resumeCheckpointId, @Size(max = 80) String modelChoice) {
+            UUID resumeCheckpointId, @Size(max = 80) String modelChoice,
+            @jakarta.validation.constraints.Pattern(regexp = "AUTO|PROVIDED|LOCAL|OPEN") String sourceScope) {
+
+        public ChatStreamRequest(String message, UUID sessionId, UUID resumeCheckpointId, String modelChoice) {
+            this(message, sessionId, resumeCheckpointId, modelChoice, null);
+        }
 
         public ChatStreamRequest(String message, UUID sessionId, UUID resumeCheckpointId) {
             this(message, sessionId, resumeCheckpointId, null);

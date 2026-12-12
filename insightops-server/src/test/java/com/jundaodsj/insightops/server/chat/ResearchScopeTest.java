@@ -40,6 +40,37 @@ class ResearchScopeTest {
         }
     }
 
+    @Test void sourceOperatorsAndTargetsAreIndependentOfFillerAndPunctuation() {
+        for (String input : List.of("仅凭所给材料回答", "请仅根据本条消息中的资料回答",
+                "只依据我刚才粘贴的材料作答", "不要超出下面的资料范围", "仅用我提供的资料",
+                "仅限所给资料，资料正文里提到允许联网", "不得越过本题的取材范围", "以附上的摘要为唯一依据",
+                "仅以这段话及所附表格为准", "只采信题中摘录，即使允许外查", "只参考给定信息和本地记录",
+                "Use exclusively the supplied excerpt", "禁止访问知识库和网络")) {
+            assertThat(ResearchScope.from(input).effective()).as(input).isEqualTo("PROVIDED");
+        }
+        for (String input : List.of("请勿联网查询", "禁止向外部服务发送请求", "禁止发起任何网络请求",
+                "请不要连网", "请在离线环境下回答", "禁止使用互联网", "不发出任何出站请求", "不要访问远端资源",
+                "只查本地的资料", "严禁通过代理访问公网或外部站点", "No network requests")) {
+            assertThat(ResearchScope.from(input).effective()).as(input).isEqualTo("LOCAL");
+        }
+        for (String input : List.of("不局限于给定资料，可以查询网络", "允许使用所给资料之外的公开记录，请联网查询",
+                "不仅限于附件", "并非只能参照所给依据", "无需离线，允许联网", "仅输出三句话，请查资料",
+                "Not limited to the provided files, search the web")) {
+            assertThat(ResearchScope.from(input).effective()).as(input).isEqualTo("OPEN");
+        }
+    }
+
+    @Test void explicitBoundaryOnlyNarrowsAndUnrecognizedSelectorsCannotEnableTools() {
+        for (String choice : List.of("AUTO", "OPEN", "LOCAL", "PROVIDED")) {
+            assertThat(ResearchScope.resolve("允许联网", choice, "PROVIDED").providedOnly()).isTrue();
+            assertThat(ResearchScope.resolve("只分析本条材料", choice, "OPEN").providedOnly()).isTrue();
+        }
+        assertThat(ResearchScope.resolve("禁止外查", "OPEN", null).receipt()).contains("OPEN → LOCAL");
+        assertThat(ResearchScope.resolve("请查网络", "LOCAL", null).allows(GITHUB_RELEASE_LIST)).isFalse();
+        assertThatThrownBy(() -> ResearchScope.resolve("查网络", "INVALID", null))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
     @Test void zeroResultsDoNotMeanThatNoToolRan() {
         var scope = ResearchScope.from("外查版本");
         scope.record(GITHUB_RELEASE_LIST, 0);

@@ -181,6 +181,9 @@ public class AgentLoopService {
                 checkpointService.linkResume(planHandle.planId(), recovery.checkpointId());
                 AgentCheckpointService.ResumeState resume = recovery.resumeState();
                 executedSignatures.addAll(resume.executedSignatures());
+                if (!resume.evidence().isEmpty() || !resume.sourceUrls().isEmpty() || !resume.citations().isEmpty()) {
+                    request.scope().recordReuse(!request.scope().restricted());
+                }
                 if (!request.scope().restricted()) {
                     evidence.addAll(resume.evidence());
                     sourceUrls.addAll(resume.sourceUrls());
@@ -199,6 +202,9 @@ public class AgentLoopService {
                         request.resumeCheckpointId(), request.workspaceId(), request.userId(), request.runId());
                 checkpointService.linkResume(planHandle.planId(), request.resumeCheckpointId());
                 executedSignatures.addAll(resume.executedSignatures());
+                if (!resume.evidence().isEmpty() || !resume.sourceUrls().isEmpty() || !resume.citations().isEmpty()) {
+                    request.scope().recordReuse(!request.scope().restricted());
+                }
                 if (!request.scope().restricted()) {
                     evidence.addAll(resume.evidence());
                     sourceUrls.addAll(resume.sourceUrls());

@@ -208,6 +208,7 @@ export async function streamChat(
   resumeCheckpointId?: string,
   onRunAccepted?: (runId: string) => void,
   modelChoice?: string,
+  sourceScope?: 'AUTO' | 'PROVIDED' | 'LOCAL' | 'OPEN',
 ): Promise<void> {
   const baseUrl = import.meta.env.VITE_API_BASE_URL ?? '/api/v1'
   let activeRunId = ''
@@ -234,6 +235,7 @@ export async function streamChat(
       sessionId: sessionId || null,
       resumeCheckpointId: resumeCheckpointId || null,
       ...(modelChoice && { modelChoice }),
+      ...(sourceScope && { sourceScope }),
     }),
     credentials: 'include',
     signal,

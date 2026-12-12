@@ -51,13 +51,14 @@ const ChatView = componentExports.default!
 // Run the real Vue component and its lifecycle/events without a browser or extra DOM dependencies.
 interface MemoryNode {
   type: string; tagName: string; text: string; value: unknown
+  readonly options: MemoryNode[]
   parent: MemoryNode | null; children: MemoryNode[]; props: Record<string, unknown>
   scrollTop: number; scrollHeight: number; clientHeight: number
   addEventListener: () => void; removeEventListener: () => void
   getRootNode: () => { activeElement: null }
 }
 function node(type: string, text = ''): MemoryNode {
-  return { type, tagName: type.toUpperCase(), text, value: '', parent: null, children: [], props: {},
+  return { get options() { return this.children.filter(item => item.type === 'option') }, type, tagName: type.toUpperCase(), text, value: '', parent: null, children: [], props: {},
     scrollTop: 0, scrollHeight: 0, clientHeight: 0, addEventListener() {}, removeEventListener() {}, getRootNode: () => ({ activeElement: null }) }
 }
 function remove(child: MemoryNode) {
@@ -145,6 +146,19 @@ afterEach(() => {
 })
 
 describe('chat event entry interactions', () => {
+  it('passes an explicit material boundary alongside the selected model', async () => {
+    route.query = {}
+    const { root } = mount()
+    await settle()
+    const select = find(root, item => item.type === 'select')
+    expect(select.options.map(option => option.value)).toEqual(['AUTO', 'PROVIDED', 'LOCAL', 'OPEN'])
+    const update = select.props['onUpdate:modelValue'] as (choice: string) => void
+    update('PROVIDED')
+    await typeQuestion(root, '核对文中的事实')
+    await click(button(root, '发送问题'))
+    expect(vi.mocked(streamChat).mock.calls[0]?.[7]).toBe('PROVIDED')
+  })
+
   it('ignores a delayed event response after selecting an existing conversation', async () => {
     const pending = deferred<ResearchEventContext>()
     vi.mocked(getResearchEvent).mockReturnValue(pending.promise)

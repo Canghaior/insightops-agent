@@ -171,11 +171,13 @@ public class DurableChatRunExecutionService {
             UUID recoveryCheckpointId = preparation.recoveryCheckpointId();
             AgentToolDefinition.AccessLevel accessLevel =
                     AgentToolDefinition.AccessLevel.valueOf(lease.accessLevel());
-            var sources = ResearchScope.from(lease.userPrompt());
+            ActorContext actor = new ActorContext(lease.ownerUserId(), lease.workspaceId());
+            var sources = store.boundary(actor, lease.runId(), null)
+                    .map(pin -> ResearchScope.resolve(lease.userPrompt(), pin.requested(), pin.effective()))
+                    .orElseGet(() -> ResearchScope.from(lease.userPrompt()));
             String prompt = sources.providedOnly() ? lease.userPrompt() : lease.contextualPrompt();
             AgentLoopService.LoopResult loopResult;
             var workflow = workflowGraphs == null ? null : workflowGraphs.findWorkflow(lease.runId()).orElse(null);
-            ActorContext actor = new ActorContext(lease.ownerUserId(), lease.workspaceId());
             RepositorySnapshot repository = null;
             if (workflow != null) {
                 loopResult = workflowGraphs.execute(workflow,
@@ -197,7 +199,7 @@ public class DurableChatRunExecutionService {
             guard.renewNow();
             guardrail.verifyCitationSources(loopResult.citations());
 
-            var linkedInputs = workflow == null ? Map.<String, Object>of() : workflowGraphs.linkedSystemInputs(workflow);
+            var linkedInputs = workflow == null || sources.providedOnly() ? Map.<String, Object>of() : workflowGraphs.linkedSystemInputs(workflow);
             String systemPrompt = repository == null
                     ? guardrail.researchSystemPrompt(linkedInputs, () -> sources.providedOnly() ? "" : userMemoryStore.prompt(actor, 20),
                             loopResult.systemPromptAppendix())

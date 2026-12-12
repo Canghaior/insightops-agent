@@ -12,6 +12,12 @@ import java.util.UUID;
 /** Durable queue, lease fencing and replayable event log for ordinary chat Agent runs. */
 public interface DurableChatRunStore {
 
+    record SourceBoundary(String question, String requested, String effective) {}
+
+    void pinBoundary(ActorContext actor, UUID runId, String requested, String effective);
+
+    Optional<SourceBoundary> boundary(ActorContext actor, UUID runId, UUID checkpointId);
+
     void enqueue(WorkDraft draft, String startedEventJson);
 
     List<WorkLease> claim(

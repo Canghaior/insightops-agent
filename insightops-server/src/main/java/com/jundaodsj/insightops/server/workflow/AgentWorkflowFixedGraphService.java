@@ -169,6 +169,7 @@ public class AgentWorkflowFixedGraphService {
             LinkedHashSet<String> sources = new LinkedHashSet<>();
             List<ChatCitation> citations = new ArrayList<>();
             StringBuilder appendix = new StringBuilder();
+            var isolated = new java.util.HashSet<UUID>();
             int executed = 0;
             int stepNo = 0;
             int invocation = 0;
@@ -180,7 +181,28 @@ public class AgentWorkflowFixedGraphService {
                 for (ConditionalTaskGraph.Node spec : wave) {
                     AgentWorkflowRunStore.WorkflowNode stored = storedNodes.get(spec.logicalId());
                     AgentOrchestrationStore.PlanNode planNode = planNodes.get(spec.id());
-                    if (stored != null && stored.reusable()) {
+                    boolean cached = stored != null && stored.reusable();
+                    var definition = definitions.get(spec.logicalId());
+                    boolean blockedDependency = spec.dependencyIds().stream().anyMatch(isolated::contains);
+                    if (blockedDependency || cached && (!stored.toolName().equals(spec.toolName())
+                            || stored.toolVersion() != definition.toolVersion()
+                            || !stored.riskLevel().equals(definition.riskLevel())
+                            || !request.scope().permitsReuse(spec.toolName(), definition.riskLevel()))) {
+                        // Do not deserialize an excluded node, even for a dependent fallback branch.
+                        // The old workflow snapshot remains immutable. Record this plan's exclusion separately.
+                        request.scope().recordReuse(false);
+                        isolated.add(spec.id());
+                        String reason = blockedDependency ? "SCOPE_DEPENDENCY_EXCLUDED" : "SCOPE_CACHE_EXCLUDED";
+                        statuses.put(spec.id(), new ConditionalTaskGraph.NodeResult("SKIPPED", reason));
+                        orchestrationStore.updateNode(planNode.id(), "SKIPPED", null, reason, Instant.now());
+                        listener.onPlanNodeState(planNode.id(), planNode.toolName(), planNode.round(),
+                                "SKIPPED", planNode.dependencyIds(), reason);
+                        appendix.append("\n历史结果已隔离，不能据此推断结论。").append(reason).append('\n');
+                        continue;
+                    }
+                    if (cached) {
+                        request.scope().recordReuse(true);
+                        appendix.append("\n以下为已授权的历史存量，文中时间描述仅适用于原任务。\n");
                         Map<String, Object> exposed = readMap(stored.exposedOutputJson());
                         outputs.put(spec.logicalId(), exposed);
                         statuses.put(spec.id(), new ConditionalTaskGraph.NodeResult("SUCCEEDED", null));
@@ -188,6 +210,7 @@ public class AgentWorkflowFixedGraphService {
                         listener.onPlanNodeState(planNode.id(), planNode.toolName(), planNode.round(),
                                 "SUCCEEDED", planNode.dependencyIds(), null);
                         WorkflowEvidence.append(appendix, citations, stored.promptAppendix(), readCitations(stored.citationsJson()));
+                        appendix.append("\n历史记录结束。不得将上面的存量描述为本次实时查询。\n");
                         sources.addAll(readStrings(stored.sourceUrlsJson()));
                         continue;
                     }

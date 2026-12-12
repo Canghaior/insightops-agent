@@ -34,6 +34,16 @@ public class DurableChatRunCoordinator {
 
     public boolean enabled() { return properties.isEnabled(); }
 
+    public String inheritedBoundary(ActorContext actor, UUID runId, UUID checkpointId) {
+        return store.boundary(actor, runId, checkpointId)
+                .map(old -> ResearchScope.resolve(old.question(), old.requested(), old.effective()).effective())
+                .orElse("PROVIDED");
+    }
+
+    public void pin(ActorContext actor, UUID runId, ResearchScope scope) {
+        store.pinBoundary(actor, runId, scope.requested(), scope.effective());
+    }
+
     public void enqueue(
             ActorContext actor,
             UUID runId,

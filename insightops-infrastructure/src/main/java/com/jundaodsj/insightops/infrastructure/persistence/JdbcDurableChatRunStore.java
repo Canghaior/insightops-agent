@@ -25,6 +25,31 @@ public class JdbcDurableChatRunStore implements DurableChatRunStore {
     }
 
     @Override
+    public void pinBoundary(ActorContext actor, UUID runId, String requested, String effective) {
+        int changed = jdbc.sql("""
+                update agent_run set requested_scope = :requested, effective_scope = :effective
+                where id = :id and workspace_id = :workspace and owner_user_id = :owner
+                  and effective_scope is null
+                """).param("id", runId).param("workspace", actor.workspaceId()).param("owner", actor.userId())
+                .param("requested", requested).param("effective", effective).update();
+        if (changed != 1) throw new IllegalStateException("RUN_SCOPE_NOT_PINNED");
+    }
+
+    @Override
+    public Optional<SourceBoundary> boundary(ActorContext actor, UUID runId, UUID checkpointId) {
+        if ((runId == null) == (checkpointId == null)) throw new IllegalArgumentException("SCOPE_SOURCE_REQUIRED");
+        return jdbc.sql("""
+                select question, requested_scope, effective_scope from agent_run
+                where workspace_id = :workspace and owner_user_id = :owner
+                  and id = coalesce(cast(:run as uuid), (select run_id from agent_plan_checkpoint
+                      where id = :checkpoint and workspace_id = :workspace and user_id = :owner))
+                """).param("run", runId).param("checkpoint", checkpointId)
+                .param("workspace", actor.workspaceId()).param("owner", actor.userId())
+                .query((rs, row) -> new SourceBoundary(rs.getString("question"),
+                        rs.getString("requested_scope"), rs.getString("effective_scope"))).optional();
+    }
+
+    @Override
     @Transactional
     public void enqueue(WorkDraft draft, String startedEventJson) {
         jdbc.sql("""

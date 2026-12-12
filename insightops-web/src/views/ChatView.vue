@@ -103,6 +103,7 @@ const researchEvent = ref<ResearchEventContext | null>(null)
 const eventLoading = ref(false), eventError = ref('')
 let eventRequestVersion = 0
 const modelChoice = ref('')
+const sourceScope = ref<'AUTO' | 'PROVIDED' | 'LOCAL' | 'OPEN'>('AUTO')
 const resumeCheckpointId = ref(
   typeof route.query.checkpoint === 'string' ? route.query.checkpoint : '',
 )
@@ -521,6 +522,7 @@ async function sendQuestion() {
         if (assistant) assistant.runId = acceptedRunId
       },
       modelChoice.value || undefined,
+      sourceScope.value,
     )
     const assistant = currentAssistant()
     if (assistant && (status.value === 'connecting'
@@ -893,6 +895,16 @@ onBeforeUnmount(() => {
 
       <div class="composer chat-composer">
         <ResearchModelPicker v-model="modelChoice" :disabled="streaming" />
+        <label class="research-scope">
+          资料范围
+          <select v-model="sourceScope" :disabled="streaming">
+            <option value="AUTO">按问题判断</option>
+            <option value="PROVIDED">仅本条材料</option>
+            <option value="LOCAL">本地资料，禁止联网检索</option>
+            <option value="OPEN">允许外查</option>
+          </select>
+          <small>与问题或检查点冲突时，采用更严格的范围。</small>
+        </label>
         <textarea
           v-model="question"
           rows="4"
@@ -930,6 +942,9 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.research-scope { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; font-size: 13px; }
+.research-scope select { color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 6px; padding: 5px; }
+.research-scope small { color: var(--muted); }
 .research-diagnostics { margin: 12px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
 .research-diagnostics summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 </style>

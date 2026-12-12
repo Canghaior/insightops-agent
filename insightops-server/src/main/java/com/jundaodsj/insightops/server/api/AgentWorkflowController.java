@@ -46,7 +46,7 @@ public class AgentWorkflowController {
             return response(request, service.launch(
                     account.actor(), "SYSTEM_ADMIN".equals(account.systemRole()), access(account),
                     templateId, body.expectedVersionId(), body.sessionId(), body.requestId(),
-                    body.inputs() == null ? Map.of() : body.inputs(), traceId(request), body.modelChoice()));
+                    body.inputs() == null ? Map.of() : body.inputs(), traceId(request), body.modelChoice(), body.sourceScope()));
         }
         catch (IllegalArgumentException exception) {
             throw status(exception);
@@ -61,7 +61,7 @@ public class AgentWorkflowController {
         try {
             return response(request, service.retry(
                     account.actor(), "SYSTEM_ADMIN".equals(account.systemRole()), access(account),
-                    runId, body.fromNodeId(), body.requestId(), traceId(request)));
+                    runId, body.fromNodeId(), body.requestId(), traceId(request), body.sourceScope()));
         }
         catch (IllegalArgumentException exception) {
             throw status(exception);
@@ -93,9 +93,11 @@ public class AgentWorkflowController {
             @NotNull UUID expectedVersionId,
             UUID sessionId,
             @NotNull UUID requestId,
-            Map<String, Object> inputs, String modelChoice) { }
+            Map<String, Object> inputs, String modelChoice,
+            @jakarta.validation.constraints.Pattern(regexp = "AUTO|PROVIDED|LOCAL|OPEN") String sourceScope) { }
 
     public record RetryRequest(
             @NotBlank String fromNodeId,
-            @NotNull UUID requestId) { }
+            @NotNull UUID requestId,
+            @jakarta.validation.constraints.Pattern(regexp = "AUTO|PROVIDED|LOCAL|OPEN") String sourceScope) { }
 }

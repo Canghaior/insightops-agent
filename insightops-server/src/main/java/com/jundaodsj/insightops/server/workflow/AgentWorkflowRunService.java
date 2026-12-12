@@ -12,6 +12,7 @@ import com.jundaodsj.insightops.businesssystem.application.AssessmentType;
 import com.jundaodsj.insightops.infrastructure.config.ResearchModelCatalog;
 import java.util.function.Predicate;
 import com.jundaodsj.insightops.server.chat.DurableChatRunCoordinator;
+import com.jundaodsj.insightops.server.chat.ResearchScope;
 import com.jundaodsj.insightops.tool.application.registry.AgentToolDefinition;
 import com.jundaodsj.insightops.tool.application.registry.AgentToolRegistry;
 import org.springframework.http.HttpStatus;
@@ -92,6 +93,15 @@ public class AgentWorkflowRunService {
             ActorContext actor, boolean systemAdmin, AgentToolDefinition.AccessLevel accessLevel,
             UUID templateId, UUID expectedVersionId, UUID sessionId,
             UUID requestId, Map<String, Object> suppliedInputs, String traceId, String modelChoice) {
+        return launch(actor, systemAdmin, accessLevel,
+                templateId, expectedVersionId, sessionId, requestId, suppliedInputs, traceId, modelChoice, null);
+    }
+
+    @Transactional
+    public LaunchResult launch(
+            ActorContext actor, boolean systemAdmin, AgentToolDefinition.AccessLevel accessLevel,
+            UUID templateId, UUID expectedVersionId, UUID sessionId,
+            UUID requestId, Map<String, Object> suppliedInputs, String traceId, String modelChoice, String sourceScope) {
         AgentWorkflowTemplateStore.WorkflowTemplate template = templates.find(actor.workspaceId(), templateId)
                 .orElseThrow(() -> new WorkflowRunException("WORKFLOW_TEMPLATE_NOT_FOUND"));
         if ("UPGRADE_ASSESSMENT".equals(template.category()) || "SYSTEM_DECISION".equals(template.category())) {
@@ -121,7 +131,8 @@ public class AgentWorkflowRunService {
                         runId, actor.workspaceId(), actor.userId(), null, template.id(), version.id(),
                         template.name(), version.version(), question, graph.root().toString(),
                         write(inputs), expressions.contractFingerprint(graph), requestId,
-                        null, runId, null, now), nodeDrafts(graph, null, now));
+                        null, runId, null, now), nodeDrafts(graph, null, now, null));
+        durableRuns.pin(actor, runId, ResearchScope.resolve(question, sourceScope, null));
         durableRuns.enqueue(actor, runId, actualSessionId, traceId, systemAdmin,
                 accessLevel, question, question, null, now);
         return new LaunchResult(runId, actualSessionId, false);
@@ -161,7 +172,8 @@ public class AgentWorkflowRunService {
         workflowRuns.create(new AgentWorkflowRunStore.WorkflowRunDraft(runId, actor.workspaceId(), actor.userId(),
                 systemId, template.id(), version.id(), template.name(), version.version(), question, graph.root().toString(),
                 write(inputs), expressions.contractFingerprint(graph), requestId, null, runId, null, now),
-                nodeDrafts(graph, null, now));
+                nodeDrafts(graph, null, now, null));
+        durableRuns.pin(actor, runId, ResearchScope.from(question));
         durableRuns.enqueue(actor, runId, sessionId, traceId, systemAdmin, accessLevel, question, question, null, now);
         return new LaunchResult(runId, sessionId, false);
     }
@@ -170,6 +182,14 @@ public class AgentWorkflowRunService {
     public LaunchResult retry(
             ActorContext actor, boolean systemAdmin, AgentToolDefinition.AccessLevel accessLevel,
             UUID sourceRunId, String fromNodeId, UUID requestId, String traceId) {
+        return retry(actor, systemAdmin, accessLevel,
+                sourceRunId, fromNodeId, requestId, traceId, null);
+    }
+
+    @Transactional
+    public LaunchResult retry(
+            ActorContext actor, boolean systemAdmin, AgentToolDefinition.AccessLevel accessLevel,
+            UUID sourceRunId, String fromNodeId, UUID requestId, String traceId, String sourceScope) {
         var replay = workflowRuns.lockAndFindByRequest(actor.workspaceId(), actor.userId(), requestId);
         if (replay.isPresent()) {
             var run = replay.get();
@@ -199,13 +219,16 @@ public class AgentWorkflowRunService {
                 actor, runId, sourceDetail.sessionId(), traceId,
                 source.entryQuestion() + "（从失败节点 " + fromNodeId + " 重试）", now,
                 sourceDetail.requestedModel() == null ? null : models.resolve(sourceDetail.requestedModel()));
+        var scope = ResearchScope.resolve(source.entryQuestion(), sourceScope,
+                durableRuns.inheritedBoundary(actor, sourceRunId, null));
+        durableRuns.pin(actor, runId, scope);
         workflowRuns.create(new AgentWorkflowRunStore.WorkflowRunDraft(
                         runId, actor.workspaceId(), actor.userId(), source.businessSystemId(), source.templateId(),
                         source.templateVersionId(), source.templateName(), source.templateVersion(),
                         source.entryQuestion(), source.graphSpecJson(), source.inputJson(),
                         source.toolContractFingerprint(), requestId, sourceRunId,
                         source.retryRootRunId() == null ? sourceRunId : source.retryRootRunId(),
-                        fromNodeId, now), nodeDrafts(graph, source, now));
+                        fromNodeId, now), nodeDrafts(graph, source, now, scope));
         durableRuns.enqueue(actor, runId, sessionId, traceId, systemAdmin, accessLevel,
                 source.entryQuestion(), source.entryQuestion(), null, now);
         return new LaunchResult(runId, sessionId, false);
@@ -213,14 +236,35 @@ public class AgentWorkflowRunService {
 
     private List<AgentWorkflowRunStore.NodeDraft> nodeDrafts(
             AgentWorkflowExpressionService.Graph graph,
-            AgentWorkflowRunStore.WorkflowRun source, Instant now) {
+            AgentWorkflowRunStore.WorkflowRun source, Instant now, ResearchScope scope) {
         Map<String, AgentWorkflowRunStore.WorkflowNode> sourceNodes = source == null ? Map.of()
                 : source.nodes().stream().collect(java.util.stream.Collectors.toMap(
                         AgentWorkflowRunStore.WorkflowNode::logicalNodeId, item -> item));
+        // Filter before copying any prior inputs or results into the new run. A descendant
+        // is reusable only if every dependency is reusable, regardless of declaration order.
+        var eligible = new java.util.HashSet<String>();
+        for (var node : graph.nodes()) {
+            var old = sourceNodes.get(node.id());
+            if (old == null || !old.reusable()) continue;
+            if ("MUTATING".equals(old.riskLevel())) {
+                throw new WorkflowRunException("WORKFLOW_RETRY_WRITE_REVIEW_REQUIRED");
+            }
+            if (old.toolName().equals(node.toolName()) && old.toolVersion() == node.toolVersion()
+                    && old.riskLevel().equals(node.riskLevel()) && scope.permitsReuse(node.toolName(), node.riskLevel())) {
+                eligible.add(node.id());
+            }
+        }
+        boolean removed;
+        do {
+            removed = false;
+            for (var node : graph.nodes()) {
+                if (!eligible.containsAll(node.dependsOn())) removed |= eligible.remove(node.id());
+            }
+        } while (removed);
         List<AgentWorkflowRunStore.NodeDraft> drafts = new ArrayList<>();
         for (AgentWorkflowExpressionService.NodeDefinition node : graph.nodes()) {
             AgentWorkflowRunStore.WorkflowNode previous = sourceNodes.get(node.id());
-            boolean reused = previous != null && previous.reusable();
+            boolean reused = eligible.contains(node.id());
             drafts.add(new AgentWorkflowRunStore.NodeDraft(
                     UUID.randomUUID(), node.id(), node.toolName(), node.toolVersion(), node.riskLevel(),
                     node.required(), node.condition(), write(node.dependsOn()), node.arguments().toString(),

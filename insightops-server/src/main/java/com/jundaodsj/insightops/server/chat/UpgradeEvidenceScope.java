@@ -42,8 +42,9 @@ record UpgradeEvidenceScope(Set<String> labels, Set<String> testSources, Set<Str
     String review(String answer) {
         if (labels.isEmpty()) return "";
         var warnings = new LinkedHashSet<String>();
-        for (String raw : answer.lines().toList()) {
-            String line = raw.replace("*", "").strip();
+        var lines = answer.lines().map(s -> s.replace("*", "").strip()).filter(s -> !s.isEmpty()).toList();
+        for (int i = 0; i < lines.size(); i++) {
+            String line = lines.get(i);
             var refs = REFERENCE.matcher(line);
             boolean citesTest = false;
             while (refs.find()) {
@@ -53,6 +54,12 @@ record UpgradeEvidenceScope(Set<String> labels, Set<String> testSources, Set<Str
                 if (excludedBackports.contains(ref) && ABSENCE.matcher(line).find()) {
                     warnings.add(ref + " 未回移不代表目标版本缺少相应功能或其他实现。");
                 }
+            }
+            // A standalone status heading can introduce the immediately following cited result.
+            if (line.matches("[- ]*[已未]执行业务测试[。]?") && i + 1 < lines.size()) {
+                String next = lines.get(i + 1).replaceFirst("^- *", "");
+                citesTest = testSources.stream().anyMatch(next::startsWith)
+                        && (line.contains("未执行") == (next.contains("未") || next.contains("没有")));
             }
             if (line.contains("业务测试") && CLAIM.matcher(line).find() && !line.contains("本次")
                     && !line.contains("建议") && !line.contains("未知") && !citesTest) {

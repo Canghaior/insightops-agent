@@ -25,6 +25,13 @@ class UpgradeEvidenceScopeTest {
     }
 
     @Test
+    void acceptsCitedBreakdownBelowAStatusButNotAnOppositeStatus() {
+        var scope = UpgradeEvidenceScope.parse("仅按材料评估升级\n[S1] 两项业务测试均失败");
+        assertThat(scope.review("- 已执行业务测试\n\n- [S1] 两项业务测试均失败")).isEmpty();
+        assertThat(scope.review("未执行业务测试\n[S1] 两项业务测试均失败")).contains("核对");
+    }
+
+    @Test
     void leavesOpenResearchAlone() {
         assertThat(UpgradeEvidenceScope.parse("检索升级信息\n[A1] 文档").guidance()).isEmpty();
         assertThat(UpgradeEvidenceScope.parse(null).review("未执行业务测试")).isEmpty();

@@ -183,7 +183,9 @@ class LocalExecutionController {
     @ExceptionHandler(IOException.class)
     @ResponseStatus(HttpStatus.CONFLICT)
     ProblemDetail unavailable(IOException cause) {
-        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, "无法读取已登记仓库或本地执行原件。请刷新后重试。");
+        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT,
+                cause instanceof LocalRunArchive.IntegrityException ? cause.getMessage()
+                        : "无法读取已登记仓库或本地执行原件。请刷新后重试。");
     }
 
     @ExceptionHandler(ResponseStatusException.class)

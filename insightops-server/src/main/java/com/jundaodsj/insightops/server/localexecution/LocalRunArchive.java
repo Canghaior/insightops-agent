@@ -20,6 +20,11 @@ final class LocalRunArchive {
     private static final long MAX_TOTAL_BYTES = 56L * 1024 * 1024;
     private static final LocalDateTime ZIP_TIME = LocalDateTime.of(1980, 1, 1, 0, 0);
 
+    /** Only these messages are safe to return to the caller. Never expose filesystem exceptions. */
+    static final class IntegrityException extends IOException {
+        private IntegrityException(String message) { super(message); }
+    }
+
     private record Entry(String path, long size, String sha256) {}
     private record Manifest(String schema, UUID runId, List<Entry> files) {}
     private final Path root;
@@ -67,11 +72,15 @@ final class LocalRunArchive {
 
     private byte[] verifiedPatch(UUID id, String name, String sha, int limit) throws IOException {
         var file = artifacts(id).resolve(name);
-        if (!ordinary(file) || Files.size(file) > limit) {
-            throw new IOException("本次实际补丁原件当前不可用。");
+        if (!ordinary(file)) throw new IntegrityException("补丁原件缺失或路径无效，请恢复本轮原件后重试。");
+        byte[] data;
+        try (var input = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
+            data = input.readNBytes(limit + 1);
         }
-        byte[] data = Files.readAllBytes(file);
-        if (!LocalWorkspaces.sha(data).equals(sha)) throw new IOException("本次补丁的 SHA-256 不一致。");
+        if (data.length > limit) throw new IntegrityException("补丁原件超出允许大小，请核对本轮原件。");
+        if (!LocalWorkspaces.sha(data).equals(sha)) {
+            throw new IntegrityException("补丁原件与本轮登记的 SHA-256 不一致，请恢复正确原件后重试。");
+        }
         return data;
     }
 
@@ -98,25 +107,52 @@ final class LocalRunArchive {
             byte[] trace = json.writerWithDefaultPrettyPrinter().writeValueAsBytes(detail);
             long total = trace.length;
             item(zip, "execution.json", trace, manifest);
-            if (detail.verificationDocument() != null) {
-                byte[] source = detail.verificationDocument().getBytes(java.nio.charset.StandardCharsets.UTF_8);
-                if (!LocalWorkspaces.sha(source).equals(detail.verification().evidenceSha256())) {
-                    throw new IOException("任务验证原件的 SHA-256 不一致。");
-                }
+            byte[] source = verificationBytes(detail);
+            if (source != null) {
                 total += source.length;
                 item(zip, "verification.json", source, manifest);
             }
+            boolean hasPatch = false;
             for (Path path : files) {
-                if (!ordinary(path) || (total += Files.size(path)) > MAX_TOTAL_BYTES) {
-                    throw new IOException("运行原件超出交接包大小或路径范围。");
-                }
                 String name = "artifacts/" + base.relativize(path).toString().replace('\\', '/');
-                item(zip, name, Files.readAllBytes(path), manifest);
+                byte[] bytes;
+                if ("artifacts/changes.patch".equals(name)) {
+                    if (detail.run().patchSha256() == null) throw new IntegrityException("累计补丁缺少运行登记摘要。");
+                    // Write the checked snapshot itself. A second read could package different bytes.
+                    bytes = patch(detail.run());
+                    hasPatch = true;
+                } else {
+                    if (!ordinary(path) || Files.size(path) > MAX_TOTAL_BYTES - total) {
+                        throw new IOException("运行原件超出交接包大小或路径范围。");
+                    }
+                    bytes = Files.readAllBytes(path);
+                }
+                if ((total += bytes.length) > MAX_TOTAL_BYTES) throw new IOException("运行原件超出交接包大小。");
+                item(zip, name, bytes, manifest);
+            }
+            if (detail.run().patchSha256() != null && !hasPatch) {
+                throw new IntegrityException("已登记的累计补丁 changes.patch 缺失，请恢复本轮原件后再导出。");
             }
             item(zip, "manifest.json", json.writerWithDefaultPrettyPrinter().writeValueAsBytes(
                     new Manifest("insightops.local-execution/v1", detail.run().id(), manifest)), null);
         }
         return stream.toByteArray();
+    }
+
+    private byte[] verificationBytes(LocalRunStore.Detail detail) throws IOException {
+        var gate = detail.verification();
+        String document = detail.verificationDocument();
+        if (gate == null && document == null) return null;
+        if (gate == null || document == null) throw new IntegrityException("任务验证登记或原件缺失。");
+        byte[] bytes = document.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        if (!LocalWorkspaces.sha(bytes).equals(gate.evidenceSha256())) {
+            throw new IntegrityException("任务验证原件的 SHA-256 不一致。");
+        }
+        var pin = new LocalVerification.Pin(gate.required(), gate.evidenceSha256(), document);
+        if (!gate.equals(LocalVerification.inspect(detail.run(), pin, json))) {
+            throw new IntegrityException("任务验证结论与本轮登记的原件不匹配。");
+        }
+        return bytes;
     }
 
     private Path artifacts(UUID id) { return root.resolve(id.toString()).resolve("artifacts"); }

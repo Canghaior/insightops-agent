@@ -205,6 +205,7 @@ async function download() {
   const id = current.value?.run.id
   if (!id || downloadBusy.value) return
   downloadBusy.value = true
+  error.value = ''
   try {
     const file = await fetchLocalEvidence(props.reportId, props.taskVersionId, id)
     const url = globalThis.URL.createObjectURL(file)
@@ -214,7 +215,7 @@ async function download() {
     link.click()
     globalThis.setTimeout(() => globalThis.URL.revokeObjectURL(url), 30_000)
   } catch (cause) {
-    error.value = evidenceError(cause, '暂时无法下载执行原件。')
+    if (!disposed && current.value?.run.id === id) error.value = evidenceError(cause, '暂时无法下载执行原件。')
   } finally { downloadBusy.value = false }
 }
 

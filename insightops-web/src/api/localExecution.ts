@@ -1,3 +1,4 @@
+import { isAxiosError } from 'axios'
 import { apiClient } from './client'
 
 export type LocalRunStatus = 'QUEUED' | 'ANALYZING' | 'BASELINE' | 'EDITING' | 'TESTING' |
@@ -145,8 +146,20 @@ export async function fetchLocalPatch(report: string, task: string, id: string, 
 }
 
 export async function fetchLocalEvidence(report: string, task: string, id: string) {
-  return (await apiClient.get<Blob>(`${runPath(report, task, id)}/evidence.zip`,
-    { responseType: 'blob', timeout: 90_000 })).data
+  try {
+    return (await apiClient.get<Blob>(`${runPath(report, task, id)}/evidence.zip`,
+      { responseType: 'blob', timeout: 90_000 })).data
+  } catch (cause) {
+    // Axios also delivers the server's problem details as a Blob on download failures.
+    if (isAxiosError(cause) && cause.response?.status === 409) {
+      const body = cause.response.data
+      if (body instanceof Blob && body.type.includes('json')) {
+        const problem = await body.text().then(text => JSON.parse(text)).catch(() => null)
+        if (typeof problem?.detail === 'string') cause.response.data = { detail: problem.detail }
+      }
+    }
+    throw cause
+  }
 }
 
 export async function listGitBranches(report: string, task: string, id: string, repository: string) {

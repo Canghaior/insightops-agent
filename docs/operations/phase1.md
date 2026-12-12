@@ -1,6 +1,6 @@
 # InsightOps 第一阶段维护手册
 
-2026-12-13。唯一开发目录为 D:/AGENT-JUNDAO/1-Agent-LJW。工作区根 AGENTS.md 规定研究默认请求 gpt-6.2-astra，按记录分别报告请求与实际标识。当前仅内部候选，验收材料在相邻 local-validation/InsightOps/Phase1。运行前先核对提交、Git 状态和端口。
+2026-12-13。唯一开发目录为 D:/AGENT-JUNDAO/1-Agent-LJW。工作区根 AGENTS.md 指定当前只调用 DeepSeek，默认 modelChoice 为 deepseek-v4-pro。保留 OpenAI 接入，暂停调用。按记录分别报告请求与实际标识。当前仅内部候选，验收材料在相邻 local-validation/InsightOps/Phase1。运行前先核对提交、Git 状态和端口。
 
 ## 架构与持久化
 
@@ -51,6 +51,12 @@ docker stop io-dev-gate
 桌面快捷方式可直接使用上面两个命令的绝对路径。三个端口可改。启动器检查就绪状态、PID、创建时间和命令行，日志保存在私有目录。停止前等运行结束，停止命令只处理登记的进程，数据库单独管理。技术调试也可使用原 README 的热更新入口。
 
 本地执行默认关闭。配置见 .env.example 的 INSIGHTOPS_LOCAL_EXECUTION_*，三个目录使用互不嵌套的绝对路径。在仓库根目录配置项 WORKSPACES_ROOT 下按 工作区UUID/仓库标识 登记独立 Git 副本。Maven 离线依赖须匹配具体工程和 JDK。工具链可用 docker build -t io-tools -f infra/local-execution/Dockerfile . 构建并记录不可变镜像 ID。只对一次性仓库做写入验收。分支须未被检出，回滚后比对 tree。原目录写入须重新预览，单独备份暂存区和无关修改。
+
+## 当前本机模型配置与验收
+
+私有 local.json 的 env 中将 OPENAI_API_KEY 设为空字符串，配置 DEEPSEEK_API_KEY，DEEPSEEK_BASE_URL 指向 https://api.deepseek.com，DEEPSEEK_ENABLED 和 RAG_ENABLED 设为字符串 true。DEEPSEEK_CHAT_MODEL 填 deepseek-v4-pro，SPRING_AI_MODEL_CHAT 填 openai 以使用 Spring AI 的兼容协议适配器。检查 /api/v1/research-models 只列出 DeepSeek。原 20410 部署不随验收配置改变。
+
+续跑 POST /continue 使用 requestId、instruction 及可选 modelChoice。未传模型时沿用父轮，跨模型续跑须明确选择当前可用的模型，原补丁哈希、写入范围、源码提交和测试方案不变。已保存的父记录保持原值。研究聊天 SSE 与事件补读使用相同字段映射，实测需要核对 runId、sequence、delta 正文及 completed。记录详见本机 Phase1/10-DeepSeek补验.md。
 
 ## 数据库维护、备份和回退
 

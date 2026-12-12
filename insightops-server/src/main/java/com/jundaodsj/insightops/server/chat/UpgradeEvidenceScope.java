@@ -46,32 +46,139 @@ record UpgradeEvidenceScope(Set<String> labels, Map<String, Evidence> testSource
             Pattern.compile("复测|重测|重跑|重验|再验|重新验证"), Pattern.compile("回归")
     };
 
-    private static boolean coversSteps(String text) {
-        // A past attempt or a negated sequence cannot discharge work still to do.
-        var pending = new StringBuilder();
-        for (String sentence : text.split("[。；;\\n]")) {
-            if (HISTORY.matcher(sentence).find()) {
-                var restart = NEXT_ACTION.matcher(sentence);
-                if (!restart.find()) continue;
-                sentence = sentence.substring(restart.start() + 1);
-                if (HISTORY.matcher(sentence).find()) continue;
+    private static final Pattern ROUND = Pattern.compile("(上一?|前一?|本|这|当前|最新)(?:轮|次)(?!研究|分析)");
+    private static final Pattern ITEM = Pattern.compile(
+            "(?<subject>.*?)(?<outcome>未通过|不通过|没有通过|失败|报错|未执行|没有执行|未运行|未测|通过|成功|合格)$");
+    private static final Pattern COUNT = Pattern.compile(
+            "(?<!第)([0-9]{1,6}|[零一二两三四五六七八九十]{1,3})(?:个|项|例|条)(?:业务测试|用例)?(?:已|均|全部)?$");
+    private static final Pattern SCOPE_WORD = Pattern.compile(
+            "^(?:已|全部|其他|其余|剩余|每项|另|其中|均|都|全|全数|仅|只有|部分|本轮|当前|项目|一共|总计|验证|功能|业务|测试|结果|未|没有|尚|已执行|均已|现已|实际|全部已|全部都|已经|并未|全都|已全部|成功|全部均){0,4}$");
+
+    enum ItemStatus { PASSED, FAILED, PENDING }
+
+    /** Preserve individually named checks and explicit quantities; never infer the unreported remainder. */
+    record Detail(Map<String, ItemStatus> items, Map<ItemStatus, Integer> counts, boolean incomplete, boolean ambiguous) {
+        boolean conflicts(Detail claim) {
+            if (ambiguous || claim.ambiguous) return true;
+            for (var entry : claim.items.entrySet()) {
+                if (!items.isEmpty() && items.get(entry.getKey()) != entry.getValue()) return true;
             }
-            pending.append(sentence).append('\n');
+            for (var entry : claim.counts.entrySet()) {
+                var known = counts.get(entry.getKey());
+                if (known != null && !known.equals(entry.getValue())) return true;
+            }
+            return false;
         }
-        text = pending.toString();
-        int offset = 0;
-        for (Pattern step : STEPS) {
-            var match = step.matcher(text);
-            if (!match.find(offset)) return false;
-            offset = match.end();
+
+        String describe() {
+            var entries = new java.util.ArrayList<String>();
+            for (var status : ItemStatus.values()) {
+                String outcome = switch (status) {
+                    case PASSED -> "通过";
+                    case FAILED -> "失败";
+                    case PENDING -> "未执行";
+                };
+                if (counts.containsKey(status)) entries.add(counts.get(status) + " 项" + outcome);
+                items.forEach((name, value) -> {
+                    if (value == status) entries.add(name + outcome);
+                });
+            }
+            if (incomplete) entries.add("存在未执行项，不能判定全部通过");
+            return entries.isEmpty() ? "" : "（" + String.join("、", entries) + "）";
         }
-        return true;
     }
+
+    private static int quantity(String number) {
+        if (Character.isDigit(number.charAt(0))) return Integer.parseInt(number);
+        String digits = "零一二三四五六七八九";
+        int value = 0;
+        for (char c : number.replace('两', '二').toCharArray()) {
+            if (c == '十') value = Math.max(value, 1) * 10;
+            else value += digits.indexOf(c);
+        }
+        return value;
+    }
+
+    private static boolean addItem(String clause, Map<String, ItemStatus> items, Map<ItemStatus, Integer> counts) {
+        var match = ITEM.matcher(clause.replaceAll("\\s+", ""));
+        if (!match.matches()) return false;
+        String subject = REFERENCE.matcher(match.group("subject")).replaceAll("");
+        subject = VERSION.matcher(subject).replaceAll("").strip();
+        String result = match.group("outcome");
+        ItemStatus state = NOT_RUN.matcher(result).find() ? ItemStatus.PENDING
+                : FAIL.matcher(result).find() ? ItemStatus.FAILED : ItemStatus.PASSED;
+        var number = COUNT.matcher(subject);
+        if (number.find() && !subject.contains("第")) {
+            int value = quantity(number.group(1));
+            Integer old = counts.putIfAbsent(state, value);
+            return old != null && old != value;
+        }
+        subject = BUSINESS.matcher(subject).replaceAll("")
+                .replaceFirst("^(?:记录|情况|结果|状态|结论)[：:]", "")
+                .replaceFirst("^(?:其中|中|仅|只有|的|本轮|当前|本次|上轮|上次|此外|另有|[：:])+", "")
+                .replaceFirst("(?:已|已经|均|全部|都|的|用例|场景|检查|测试|流程|项的结果|结果为)+$", "");
+        if (subject.length() > 20 || SCOPE_WORD.matcher(subject).matches() || subject.contains("修复") || subject.contains("执行")
+                || subject.matches(".*[数量个项例条].*") && !subject.startsWith("第")) return false;
+        if (!subject.matches("[\\p{IsHan}A-Za-z0-9_-]{2,20}")) return false;
+        boolean conflict = false;
+        for (String name : subject.split("和|以及|与")) {
+            if (name.isBlank()) continue;
+            ItemStatus old = items.putIfAbsent(name, state);
+            conflict |= old != null && old != state;
+        }
+        return conflict;
+    }
+
+    private static final Pattern WAIVED = Pattern.compile(
+            "(?:可|可以|允许|能够|应|直接|建议)?(?:省略|省去|略过|免除|豁免|跳过|取消)|可选|非必需|不强制|视情况|不需要|不必|无需");
+    private static final Pattern WRONG_TIME = Pattern.compile(
+            "(?:修复|修正|修补)(?:之|以)?前.{0,15}(?:复测|重测|重跑)|(?:复测|重测|重跑).{0,16}(?:修复|修正|修补)(?:之|以)?前"
+            + "|(?:先|优先)(?:做|进行)?回归.{0,16}(?:复测|重测)");
+    private static final Pattern WRONG_OBJECT = Pattern.compile(
+            "无关|不相关|不受影响|其他项目|其[他它]版本|已通过项|成功项|通过的?用例|仅通过|跳过失败");
+    private static final Pattern STEP = Pattern.compile("复现|定位|排查|根因|修复|修正|修补|复测|重测|重跑|重验|再验|重新验证|回归");
+
+    private static boolean coversSteps(String text, Evidence fact) {
+        int next = 0;
+        for (String sentence : text.split("[。；;\\n]")) {
+            // A new recommendation can follow an account of an earlier attempt.
+            var restart = NEXT_ACTION.matcher(sentence);
+            if (restart.find() && HISTORY.matcher(sentence.substring(0, restart.start())).find()) {
+                sentence = sentence.substring(restart.start() + 1);
+            }
+            // A completed check used as a regression object is not a past-tense recommendation.
+            String actions = sentence.replaceAll("(?:已经|已)(?:经验证)?通过的?(?=关联|相关|既有|其他|场景|流程)", "");
+            if (HISTORY.matcher(actions).find() || WAIVED.matcher(actions).find()
+                    || WRONG_TIME.matcher(actions).find()) continue;
+            var token = STEP.matcher(actions);
+            while (token.find() && next < STEPS.length) {
+                if (!STEPS[next].matcher(token.group()).matches()) continue;
+                int end = token.end();
+                while (end < actions.length() && "，,、".indexOf(actions.charAt(end)) == -1) end++;
+                String object = actions.substring(token.end(), end).split("并|随后|然后|再做|再对|之后|后做", 2)[0];
+                if (next >= 3) {
+                    int start = Math.max(actions.lastIndexOf('，', token.start()), actions.lastIndexOf(',', token.start())) + 1;
+                    String scope = actions.substring(start, end);
+                    if (WRONG_OBJECT.matcher(scope).find()) continue;
+                    String before = actions.substring(start, token.start());
+                    if (next == 3 && (before.matches(".*(?:只|仅|针对|对).*(?:通过|成功).*")
+                            || fact.detail.items.entrySet().stream().anyMatch(e -> e.getValue() == ItemStatus.PASSED
+                            && before.matches(".*(?:对|针对|仅|只)" + Pattern.quote(e.getKey()) + "(?:项|场景|用例)?(?:进行|做)?$"))
+                            || object.matches(".*(?:只|仅|只针对|仅覆盖).*(?:通过|成功).*")
+                            || fact.detail.items.entrySet().stream().anyMatch(e ->
+                            e.getValue() != ItemStatus.FAILED && object.contains(e.getKey())))) continue;
+                }
+                next++;
+            }
+        }
+        return next == STEPS.length;
+    }
+
 
     enum Execution { NO_RECORD, NOT_RUN, RAN }
     enum Outcome { UNSPECIFIED, SOME_PASSED, SOME_FAILED, ALL_PASSED, ALL_FAILED, MIXED }
 
-    record Evidence(Execution execution, Set<String> versions, boolean business, Outcome outcome) {
+    record Evidence(Execution execution, Set<String> versions, boolean business, Outcome outcome, Detail detail, Evidence previous) {
         boolean failed() {
             return outcome == Outcome.SOME_FAILED || outcome == Outcome.ALL_FAILED || outcome == Outcome.MIXED;
         }
@@ -85,7 +192,9 @@ record UpgradeEvidenceScope(Set<String> labels, Map<String, Evidence> testSource
         }
 
         boolean unsupportedResult(Evidence claim) {
-            return claim.failed() && !failed() || claim.passed() && !passed()
+            return detail.conflicts(claim.detail)
+                    || detail.incomplete && (claim.outcome == Outcome.ALL_PASSED || claim.outcome == Outcome.ALL_FAILED)
+                    || claim.failed() && !failed() || claim.passed() && !passed()
                     || claim.outcome == Outcome.ALL_PASSED && failed()
                     || claim.outcome == Outcome.ALL_FAILED && passed();
         }
@@ -100,9 +209,29 @@ record UpgradeEvidenceScope(Set<String> labels, Map<String, Evidence> testSource
     }
 
     private static Evidence evidence(String text) {
-        var versions = new LinkedHashSet<String>();
-        boolean failed = false, passed = false, allPassed = false, allFailed = false;
+        // Partition explicit historical/current statements before computing the outcome.
+        StringBuilder previous = new StringBuilder(), current = new StringBuilder();
+        boolean past = false;
+        for (String segment : text.split("(?=(?:上轮|上一轮|前一轮|上次|本轮|本次|这轮|当前轮|最新轮))")) {
+            var when = ROUND.matcher(segment);
+            if (when.find()) past = when.group(1).matches("上一?|前一?");
+            (past ? previous : current).append(segment);
+        }
         boolean business = BUSINESS.matcher(text).find();
+        var versions = new LinkedHashSet<String>();
+        VERSION.matcher(text).results().forEach(m -> versions.add(m.group()));
+        Evidence old = previous.isEmpty() ? null : summarize(previous.toString(), versions, business, null);
+        if (old != null && current.toString().matches(".*(?:本轮|这轮|本次|当前轮|最新轮).*")) {
+            return summarize(current.toString(), versions, business, old);
+        }
+        return summarize(text, versions, business, null);
+    }
+
+    private static Evidence summarize(String text, Set<String> versions, boolean business, Evidence previous) {
+        var items = new LinkedHashMap<String, ItemStatus>();
+        var counts = new LinkedHashMap<ItemStatus, Integer>();
+        boolean incomplete = false, ambiguous = false;
+        boolean failed = false, passed = false, allPassed = false, allFailed = false;
         Execution state = Execution.NO_RECORD;
         for (String clause : text.split("[，。；、,;]")) {
             if (business && OTHER_CHECK.matcher(clause).find() && !BUSINESS.matcher(clause).find()) continue;
@@ -110,7 +239,9 @@ record UpgradeEvidenceScope(Set<String> labels, Map<String, Evidence> testSource
             if (action.find()) clause = clause.substring(0, action.start());
             if (clause.isBlank() || MISSING.matcher(clause).find()) continue;
             clause = NO_FAILURE.matcher(clause).replaceAll("");
+            ambiguous |= addItem(clause, items, counts);
             if (NOT_RUN.matcher(clause).find()) {
+                if (!clause.matches(".*(?:修复|复测|回归验证).*")) incomplete = true;
                 if (state != Execution.RAN) state = Execution.NOT_RUN;
             } else {
                 boolean negative = FAIL.matcher(clause).find() || clause.contains("部分通过");
@@ -123,13 +254,15 @@ record UpgradeEvidenceScope(Set<String> labels, Map<String, Evidence> testSource
             }
         }
         // Never transfer outcomes to another version, including a version with no test record.
-        VERSION.matcher(text).results().forEach(m -> versions.add(m.group()));
-        if (versions.size() > 1) return new Evidence(Execution.NO_RECORD, versions, business, Outcome.UNSPECIFIED);
+        Detail detail = new Detail(items, counts, incomplete && state == Execution.RAN, ambiguous);
+        if (versions.size() > 1 || ambiguous) {
+            return new Evidence(Execution.NO_RECORD, versions, business, Outcome.UNSPECIFIED, detail, previous);
+        }
         Outcome result = Outcome.UNSPECIFIED;
         if (failed && passed) result = Outcome.MIXED;
         else if (failed) result = allFailed ? Outcome.ALL_FAILED : Outcome.SOME_FAILED;
         else if (passed) result = allPassed ? Outcome.ALL_PASSED : Outcome.SOME_PASSED;
-        return new Evidence(state, versions, business, result);
+        return new Evidence(state, versions, business, result, detail, previous);
     }
 
     static UpgradeEvidenceScope parse(String prompt) {
@@ -164,11 +297,65 @@ record UpgradeEvidenceScope(Set<String> labels, Map<String, Evidence> testSource
                 + "未测项目应安排首次测试，缺记录时先索取记录。针对明确失败再复现、定位、修复、复测并做关联回归。逐个核对版本。未通过说明执行过，未提供记录不能证明未执行。本次研究的动作另列，不能作为历史依据。\n";
     }
 
+    // Preserve adjacent headings, but never let a second source borrow the first source's outcome.
+    private static java.util.List<String> statements(String answer) {
+        var statements = new java.util.ArrayList<String>();
+        String active = "";
+        for (String raw : answer.lines().toList()) {
+            String line = raw.replace("*", "").strip().replaceFirst("^[-#•]+\\s*", "");
+            if (line.isEmpty()) {
+                active = "";
+                continue;
+            }
+            var refs = REFERENCE.matcher(line);
+            int start = 0;
+            boolean first = true;
+            boolean suffix = false;
+            while (refs.find()) {
+                if (first) {
+                    String prefix = line.substring(0, refs.start());
+                    suffix = BUSINESS.matcher(prefix).find() && (RAN.matcher(prefix).find()
+                            || FAIL.matcher(prefix).find() || NOT_RUN.matcher(prefix).find());
+                }
+                if (suffix) {
+                    statements.add(line.substring(start, refs.end()).strip());
+                    start = refs.end();
+                    first = false;
+                    continue;
+                }
+                if (!first && !line.substring(start, refs.start()).matches("\\[[^]]+]\\s*")) {
+                    statements.add(line.substring(start, refs.start()).strip());
+                    start = refs.start();
+                }
+                first = false;
+            }
+            String tail = line.substring(start).strip();
+            if (first && !active.isEmpty() && (RETEST.matcher(tail).find() || ACTION.matcher(tail).lookingAt())) {
+                tail = active + " " + tail;
+            }
+            if (!tail.isBlank() && !tail.matches("[。；,，;]+")) statements.add(tail);
+            var sources = REFERENCE.matcher(line).results().map(m -> m.group()).distinct().toList();
+            active = sources.size() == 1 ? sources.getFirst() : "";
+        }
+        return statements;
+    }
+
+    private static boolean deniesFeature(String line) {
+        for (String clause : line.split("[，,。；;]")) {
+            var absence = ABSENCE.matcher(clause);
+            if (!absence.find() || clause.matches(".*(?:无法|不能|不可|并不|不代表|不等于|不能说明|尚不确定).*")) continue;
+            String object = clause.substring(absence.end());
+            if (object.matches(".*(?:回移|回迁|移植|补丁|变更集|提交|路径).*")
+                    && !object.matches(".*(?:功能|能力|特性|所有实现).*")) continue;
+            return true;
+        }
+        return false;
+    }
+
     String review(String answer) {
         if (labels.isEmpty()) return "";
         var warnings = new LinkedHashSet<String>();
-        var lines = answer.lines().map(s -> s.replace("*", "").strip().replaceFirst("^[-#•]+\\s*", ""))
-                .filter(s -> !s.isEmpty()).toList();
+        var lines = statements(answer);
         for (int i = 0; i < lines.size(); i++) {
             String line = lines.get(i);
             var refs = REFERENCE.matcher(line);
@@ -184,8 +371,7 @@ record UpgradeEvidenceScope(Set<String> labels, Map<String, Evidence> testSource
                         warnings.add(ref + " 执行情况未知，请先索取业务测试记录，再判断是否需要复测。");
                     }
                 }
-                if (excludedBackports.contains(ref) && ABSENCE.matcher(line).find()
-                        && !line.matches(".*(?:无法|不能|不可|并不|不代表|不等于).*")) {
+                if (excludedBackports.contains(ref) && deniesFeature(line)) {
                     warnings.add(ref + " 未回移不代表目标版本缺少相应功能或其他实现。");
                 }
             }
@@ -195,7 +381,10 @@ record UpgradeEvidenceScope(Set<String> labels, Map<String, Evidence> testSource
             boolean statusOnly = assertion.matches("(?:\\[[^]]+]\\s*)?(?:业务(?:测试|验证)(?:状态|情况)?[：:]\\s*)?"
                     + "(?:已执行|未执行|尚未开始|全部通过|全通过|部分通过|全部失败|均失败|均通过|全部未通过)[。.]?");
             boolean statusHeading = statusOnly && i > 0 && lines.get(i - 1).matches("业务(?:验证|测试)(?:执行)?(?:状态|情况|结果)?[：:]?");
-            if (!BUSINESS.matcher(assertion).find() && !statusHeading) continue;
+            boolean namedCheck = REFERENCE.matcher(assertion).results().map(m -> testSources.get(m.group()))
+                    .filter(java.util.Objects::nonNull).anyMatch(source -> source.detail.items.keySet()
+                            .stream().anyMatch(assertion::contains));
+            if (!BUSINESS.matcher(assertion).find() && !statusHeading && !namedCheck) continue;
             if (assertion.matches(".*(?:复现|排查|定位|观察|复测|重跑|再验)[^，。]*业务测试.*")) continue;
             Evidence claim = evidence(assertion);
             if (claim.execution() == Execution.NO_RECORD) continue;
@@ -205,6 +394,17 @@ record UpgradeEvidenceScope(Set<String> labels, Map<String, Evidence> testSource
             var ref = REFERENCE.matcher(cited);
             String key = ref.find() ? ref.group() : "";
             Evidence fact = testSources.get(key);
+            if (fact != null && fact.previous != null && claim.previous != null
+                    && (fact.previous.execution() != claim.previous.execution()
+                    || fact.previous.unsupportedResult(claim.previous))) {
+                warnings.add(key + " 历史轮次的测试结果与材料不符，请分别核查各轮记录。");
+            }
+            if (fact != null && fact.previous != null && assertion.matches(".*(?:上轮|上一轮|上次|前一轮).*")
+                    && !assertion.matches(".*(?:本轮|本次|这轮|当前轮|最新轮).*")) fact = fact.previous;
+            if (fact != null && fact.detail.ambiguous()) {
+                warnings.add(key + " 同一测试对象或计数有矛盾，结果待核查。");
+                continue;
+            }
             if (fact == null || fact.execution() == Execution.NO_RECORD || !fact.business()) {
                 String reason = testSources.values().stream().anyMatch(f -> f.business()
                         && f.applies(target) && f.execution() != Execution.NO_RECORD)
@@ -221,7 +421,8 @@ record UpgradeEvidenceScope(Set<String> labels, Map<String, Evidence> testSource
                     || detail.execution() != Execution.NO_RECORD && fact.execution() != detail.execution()) {
                 warnings.add(key + " 执行状态冲突，请核对原文。材料记录为" + fact.description() + "。");
             } else if (fact.unsupportedResult(claim) || fact.unsupportedResult(detail)) {
-                warnings.add(key + " 业务测试结果与原材料冲突或超出记录。材料记录为" + fact.description() + "。");
+                warnings.add(key + " 业务测试结果与原材料冲突或超出记录。请核查对象、分项数和测试轮次。材料记录为"
+                        + fact.description() + fact.detail.describe() + "。");
             }
         }
         return warnings.isEmpty() ? "" : "\n\n**来源复核提示**\n" + String.join("\n", warnings);
@@ -230,12 +431,13 @@ record UpgradeEvidenceScope(Set<String> labels, Map<String, Evidence> testSource
     String followUp(String answer) {
         if (labels.isEmpty()) return "";
         var steps = new StringBuilder();
+        var statements = statements(answer);
         testSources.forEach((ref, fact) -> {
             if (!fact.business() || !fact.failed() || !fact.applies(target)) return;
-            String advice = answer.lines().filter(line -> line.contains(ref))
+            String advice = statements.stream().filter(line -> line.contains(ref))
                     .filter(line -> VERSION.matcher(line).results().allMatch(version -> fact.applies(version.group())))
                     .collect(Collectors.joining("\n"));
-            if (coversSteps(advice)) return;
+            if (coversSteps(advice, fact)) return;
             steps.append("\n\n").append(ref).append(" 建议按记录中的版本、环境和输入复现失败项，保留预期、实际结果及日志。")
                     .append("\n\n").append(ref).append(" 对照基线和失败链路定位根因，区分代码、配置与测试环境差异。")
                     .append("\n\n").append(ref).append(" 确认根因后实施最小修复并补充覆盖该问题的用例。")

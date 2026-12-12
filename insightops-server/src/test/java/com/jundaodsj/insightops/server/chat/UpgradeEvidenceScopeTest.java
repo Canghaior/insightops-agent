@@ -154,4 +154,47 @@ class UpgradeEvidenceScopeTest {
         assertThat(failed.review("[T] 业务测试已执行。")).isEmpty();
         assertThat(failed.followUp("")).contains("复测原失败");
     }
+
+    @Test void reviewComparesOutcomeByObjectAndQuantityAcrossEquivalentWording() {
+        var split = brief("业务验收共四项，3项成功，一项未通过。");
+        assertThat(split.review("[T] 业务验收三项通过，1项失败。")).isEmpty();
+        assertThat(split.review("[T] 业务验收两项通过，两项失败。")).contains("冲突", "3 项通过");
+        var named = brief("业务测试记录：登录和结算通过，开票未通过。");
+        assertThat(named.review("[T] 业务测试中开票失败，结算成功，登录通过。")).isEmpty();
+        assertThat(named.review("[T] 登录失败，开票成功。")).contains("开票失败");
+        assertThat(brief("业务测试仅第一项通过，其余没有执行。").review("[T] 业务测试全绿。")).contains("未执行项");
+        var unclear = brief("业务测试中登录成功，登录失败。");
+        assertThat(unclear.review("[T] 登录业务测试通过。")).contains("待核查");
+        assertThat(unclear.followUp("")).isEmpty();
+    }
+
+    @Test void referencesSeparateAssertionsAndOnlyAdjacentAdviceInheritsTheSource() {
+        var scope = brief("登录业务测试通过。\n[M] 2.8 创建业务测试失败。");
+        assertThat(scope.review("[T] 登录业务测试通过。[M] 创建业务测试失败。")).isEmpty();
+        assertThat(scope.review("登录业务测试通过[T]，创建业务测试失败[M]。")).isEmpty();
+        assertThat(scope.review("登录业务测试失败[T]，创建业务测试通过[M]。")).contains("[T]", "[M]");
+        assertThat(brief("业务测试未启动。").review("[T] 业务测试尚未启动。\n请重跑原失败项。")).contains("首次测试");
+        assertThat(brief("未回移同步补丁。").review("[T] 不包含该回移提交，其他实现未知。")).isEmpty();
+        assertThat(brief("未回移同步补丁。").review("[T] 不具备同步能力。")).contains("未回移不代表");
+    }
+
+    @Test void earlierResultsRemainCheckableButCurrentOutcomeDeterminesTheNextStep() {
+        var fixed = brief("业务验证上一轮失败，本轮修复后全部通过。");
+        assertThat(fixed.review("[T] 本轮业务验证通过。")).isEmpty();
+        assertThat(fixed.review("[T] 上轮业务验证全部通过，本轮也全部通过。")).contains("历史轮次");
+        assertThat(fixed.followUp("")).isEmpty();
+        var broken = brief("业务测试上轮通过，这轮失败。");
+        assertThat(broken.testSources().get("[T]").outcome()).isEqualTo(UpgradeEvidenceScope.Outcome.SOME_FAILED);
+        assertThat(broken.followUp("")).contains("待执行");
+    }
+
+    @Test void requiredActionsMustTargetTheFailedCheckAndFollowTheFix() {
+        var scope = brief("业务测试中登录通过，开票失败。");
+        String start = "[T] 建议复现问题、定位并修复，";
+        for (String invalid : new String[]{"复测和回归均可省略", "复测登录并做关联回归", "只对登录复测，再执行回归",
+                "复测开票，回归不受影响的模块", "在修补前复测开票并做回归", "复测与回归可选"}) {
+            assertThat(scope.followUp(start + invalid)).as(invalid).contains("待执行");
+        }
+        assertThat(scope.followUp(start + "复测开票，对已经通过的关联场景做回归。")).isEmpty();
+    }
 }

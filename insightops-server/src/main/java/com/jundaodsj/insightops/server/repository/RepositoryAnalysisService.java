@@ -12,6 +12,7 @@ import com.jundaodsj.insightops.repository.application.RepositoryImportStore;
 import com.jundaodsj.insightops.repository.application.RepositoryImportStore.Import;
 import com.jundaodsj.insightops.repository.application.RepositoryImportStore.Part;
 import com.jundaodsj.insightops.server.chat.DurableChatRunCoordinator;
+import com.jundaodsj.insightops.server.chat.ResearchScope;
 import com.jundaodsj.insightops.server.chat.P0ChatGuardrail;
 import com.jundaodsj.insightops.tool.application.registry.AgentToolDefinition.AccessLevel;
 import org.springframework.dao.DuplicateKeyException;
@@ -199,6 +200,7 @@ public class RepositoryAnalysisService {
         Instant now = Instant.now();
         UUID runId = UUID.randomUUID();
         UUID sessionId = chatRuns.startRun(actor, runId, null, traceId, label, now, selected);
+        durableRuns.pin(actor, runId, ResearchScope.repository(label));
         durableRuns.enqueue(actor, runId, sessionId, traceId, admin, access, label, prompt, null, now);
         return runId;
     }

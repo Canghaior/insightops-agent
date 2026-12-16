@@ -208,9 +208,25 @@ public class DurableChatRunExecutionService {
                             + "\n</repository_outline>\n" + loopResult.systemPromptAppendix();
             var scope = UpgradeEvidenceScope.parse(repository == null && workflow == null ? lease.userPrompt() : null);
             systemPrompt += sources.guidance() + scope.guidance() + sources.receipt();
-            Completion completion = streamAnswer(
-                    lease, guard, answer, systemPrompt, prompt,
-                    loopResult.planningUsage(), preparation.researchModel());
+            if (repository != null) {
+                String stop = repositoryStop(loopResult);
+                if (stop != null) {
+                    failRepository(lease, guard, answer, loopResult, preparation.researchModel(), stop);
+                    return;
+                }
+                if (loopResult.limitReached()) {
+                    systemPrompt += "\n本次仅完成部分取证。先列已核实的重点及行号，再列缺口。控制在 1200 字内。";
+                }
+            }
+            Completion completion;
+            try {
+                completion = streamAnswer(lease, guard, answer, systemPrompt, prompt,
+                        loopResult.planningUsage(), preparation.researchModel());
+            } catch (ModelCallException error) {
+                if (repository == null) throw error;
+                failRepository(lease, guard, answer, loopResult, preparation.researchModel(), error.code().name());
+                return;
+            }
             String body = answer.toString();
             String review = scope.review(body) + scope.followUp(body) + sources.receipt();
             if (!review.isEmpty()) {
@@ -226,6 +242,52 @@ public class DurableChatRunExecutionService {
                 throw new AgentRunLeaseLostException();
             }
             settleCostSafely(lease.runId(), completion.event());
+    }
+
+    static String repositoryStop(AgentLoopService.LoopResult result) {
+        var budget = result.budget();
+        if (budget != null && ("MAX_MODEL_TOKENS".equals(budget.exhaustionReason())
+                || "MAX_ESTIMATED_COST".equals(budget.exhaustionReason()))) return budget.exhaustionReason();
+        return result.citations().isEmpty() ? "REPOSITORY_NO_SOURCE_EVIDENCE" : null;
+    }
+
+    static String repositoryProgress(AgentLoopService.LoopResult result, String reason) {
+        String notice = switch (reason) {
+            case "MAX_MODEL_TOKENS", "MAX_ESTIMATED_COST" -> "已达到本次分析预算，停止模型请求。";
+            case "REPOSITORY_NO_SOURCE_EVIDENCE" -> "未取得可引用的源码行。请检查导入版本和文件清单。";
+            default -> "生成回答时模型请求中断，以下记录可用于继续核对。";
+        };
+        var text = new StringBuilder("\n\n### 部分进度 · 未形成完整报告\n\n").append(notice);
+        if (!result.citations().isEmpty()) {
+            text.append("\n\n已读取的文件和行号（未运行项目测试）\n");
+            for (var item : result.citations()) {
+                // Display paths as plain text, never render markup from an uploaded filename.
+                text.append("\n- ").append(item.label()).append(" · ")
+                        .append(item.title().replaceAll("[^\\p{L}\\p{N}./_–: -]", "·"));
+            }
+        }
+        if (result.budget() != null) {
+            text.append("\n\n已记录的规划用量为 ").append(result.budget().usedModelTokens())
+                    .append(" Token，估算 ¥").append(result.budget().estimatedCostCny())
+                    .append("，未包含未返回用量的请求。");
+        }
+        return text.toString();
+    }
+
+    private void failRepository(DurableChatRunStore.WorkLease lease, LeaseGuard guard, StringBuffer answer,
+                                AgentLoopService.LoopResult result, ResearchModel model, String code) {
+        guard.renewNow();
+        answer.append(repositoryProgress(result, code));
+        if (!terminalService.fail(lease, answer.toString(), code, json(simple("error", lease, null, code)), Instant.now())) {
+            metrics.leaseLost();
+            return;
+        }
+        try {
+            agentLoop.settleCost(lease.runId(), result.planningUsage(), model == null ? "deepseek" : model.provider(),
+                    model == null ? modelProperties.model() : model.modelId());
+        } catch (RuntimeException exception) {
+            LOGGER.error("Failed to settle repository planning cost for run {}", lease.runId(), exception);
+        }
     }
 
     void timeout(DurableChatRunStore.WorkLease lease) {

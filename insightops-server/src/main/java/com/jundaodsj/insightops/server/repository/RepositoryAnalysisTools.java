@@ -31,7 +31,9 @@ public final class RepositoryAnalysisTools {
             盘点技术栈时，核对实际依赖和编译插件、关键配置及代表性调用；属性和文档可能只是声明。
             查询 Java 版本时，定位构建插件的编译目标和部署说明，分别说明源码所记载的要求和实际运行 JVM 的证据。
             Maven 聚合、依赖声明和 import 只说明各自的静态关系。确认源码调用须读取实际调用语句。
-            工具只读上传的文本快照。证据足够后结束工具调用。
+            工具只读上传的文本快照。先批量读取用户点名的入口和依赖文件，跳过排除项，不要反复枚举目录。
+            规划阶段的已读文件仅展示预览，完整读取结果留给最终回答，勿因预览缩略而重读同一区间。
+            大型项目先核对代表性入口，分批核对关键调用链。无法覆盖的部分留待说明。证据足够后结束工具调用。
             """;
 
     public static final String ANSWER_PROMPT = """
@@ -80,6 +82,34 @@ public final class RepositoryAnalysisTools {
             default -> throw new IllegalArgumentException("工具不在仓库分析范围。");
         };
         return Map.of("result", result);
+    }
+
+    /** Keep the original observation for audit. Planning needs a small preview, synthesis needs numbered lines. */
+    public static Object forModel(Map<String, Object> observation, boolean planning) {
+        if (!(observation.get("result") instanceof Map<?, ?> result)
+                || !(result.get("files") instanceof List<?> files) || files.isEmpty()) return observation;
+        var compact = new ArrayList<Object>();
+        int max = planning ? 5000 / files.size() : Integer.MAX_VALUE;
+        for (Object entry : files) {
+            if (!(entry instanceof RepositorySnapshot.FileRead file)) return observation;
+            var text = new StringBuilder();
+            int shown = 0;
+            for (var line : file.lines()) {
+                if (text.length() >= max) break;
+                text.append(line.line()).append(": ").append(line.text());
+                if (line.partialLine()) text.append(" …");
+                text.append('\n');
+                shown++;
+            }
+            var view = new java.util.LinkedHashMap<String, Object>();
+            view.put("path", file.path());
+            view.put("numberedLines", text.toString());
+            if (shown < file.lines().size()) view.put("previewThrough", file.lines().getLast().line());
+            view.put("nextLine", file.nextLine());
+            compact.add(view);
+        }
+        return Map.of("result", Map.of("files", compact, "missingFiles",
+                result.get("missingFiles") instanceof List<?> missing ? missing : List.of()));
     }
 
     public static Map<String, Object> initialOutline(RepositorySnapshot repository) {

@@ -157,7 +157,8 @@ public class JdbcRepositoryImportStore implements RepositoryImportStore {
                        (m.position>101 or char_length(l.text)>greatest(1,m.position-100)+359) as partial
                 from (
                     select path,content from repository_import_file
-                    where import_id=:id and (:prefix='' or starts_with(path,:directory) or path=:prefix)
+                    where import_id=:id and path !~* '(^|/)[.](work|pytest_cache|ruff_cache|mypy_cache|tox|cache)(/|$)'
+                        and (:prefix='' or starts_with(path,:directory) or path=:prefix)
                         and strpos(lower(content),lower(:query))>0
                 ) f
                 cross join lateral regexp_split_to_table(f.content,chr(10)) with ordinality as l(text,number)

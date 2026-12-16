@@ -31,7 +31,7 @@ public final class RepositorySnapshot {
     private static final int SEARCH_PAGE_SIZE = 32;
     private static final Set<String> EXCLUDED_DIRECTORIES = Set.of(
             ".git", ".gradle", ".hg", ".idea", ".svn", "__pycache__", "node_modules", "target", "build", "dist",
-            ".next", ".venv", "coverage", ".ds_store");
+            ".work", ".pytest_cache", ".ruff_cache", ".mypy_cache", ".tox", ".cache", ".next", ".venv", "coverage", ".ds_store");
     private static final Set<String> EXCLUDED_NAMES = Set.of(".npmrc", ".pypirc", ".netrc", "id_rsa", "id_ed25519");
     private static final Pattern KEY_FILE = Pattern.compile(".*\\.(pem|key|p12|pfx|jks|keystore)$");
 
@@ -50,7 +50,7 @@ public final class RepositorySnapshot {
     }
 
     public static RepositorySnapshot open(RepositoryImportStore store, RepositoryImportStore.Import source) {
-        var headers = store.files(source);
+        var headers = store.files(source).stream().filter(h -> validSourcePath(h.path())).toList();
         var poms = new HashMap<String, String>();
         var paths = headers.stream().map(RepositoryImportStore.FileHeader::path).sorted().toList();
         for (var entry : headers) {
@@ -85,6 +85,7 @@ public final class RepositorySnapshot {
                     throw new IllegalArgumentException("文件清单格式无效，或超出 10,000 个文件的上限。");
                 }
                 var entry = json.readValue(parser, SourceFile.class);
+                if (entry.path() != null && ignoredDirectory(entry.path().split("/", -1))) continue;
                 if (!validSourcePath(entry.path()) || entry.content() == null
                         || entry.content().codePoints().anyMatch(RepositorySnapshot::isUnsupportedText)
                         || files.putIfAbsent(entry.path(), entry.content()) != null) {
@@ -109,12 +110,16 @@ public final class RepositorySnapshot {
         return codePoint >= Character.MIN_SURROGATE && codePoint <= Character.MAX_SURROGATE;
     }
 
+    private static boolean ignoredDirectory(String[] segments) {
+        return Arrays.stream(segments).map(segment -> segment.toLowerCase(Locale.ROOT))
+                .anyMatch(EXCLUDED_DIRECTORIES::contains);
+    }
+
     static boolean validSourcePath(String path) {
         if (path == null || path.length() > MAX_PATH) return false;
         var segments = path.split("/", -1);
         if (Arrays.stream(segments).anyMatch(segment -> !validSegment(segment))) return false;
-        if (Arrays.stream(segments).map(segment -> segment.toLowerCase(Locale.ROOT))
-                .anyMatch(EXCLUDED_DIRECTORIES::contains)) return false;
+        if (ignoredDirectory(segments)) return false;
         String name = segments[segments.length - 1].toLowerCase(Locale.ROOT);
         return !EXCLUDED_NAMES.contains(name) && !KEY_FILE.matcher(name).matches()
                 && !name.endsWith(".env") && (!name.startsWith(".env.") || name.endsWith(".example"));
@@ -130,10 +135,20 @@ public final class RepositorySnapshot {
 
     int fileCount() { return paths.size(); }
 
+    private static int priority(String path) {
+        String name = path.substring(path.lastIndexOf('/') + 1).toLowerCase(Locale.ROOT);
+        return switch (name) {
+            case "readme.md", "pyproject.toml", "package.json", "pom.xml", "build.gradle",
+                    "requirements.txt", "cmakelists.txt", "go.mod", "cargo.toml" -> path.contains("/") ? 1 : 0;
+            case "main.py", "launcher.py", "api.py", "app.py", "main.ts", "main.js", "application.java" -> 2;
+            default -> 3;
+        };
+    }
+
     Map<String, Object> initialOutline() {
         List<String> samplePaths = new ArrayList<>();
         int characters = 0;
-        for (String path : paths) {
+        for (String path : paths.stream().sorted(java.util.Comparator.comparingInt(RepositorySnapshot::priority)).toList()) {
             if (samplePaths.size() == 64 || characters + path.length() > 9_600) break;
             samplePaths.add(path);
             characters += path.length();

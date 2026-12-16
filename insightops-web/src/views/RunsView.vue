@@ -384,11 +384,14 @@ onUnmounted(() => {
             <h3>资料缺口与待核实事项</h3><ul><li v-for="warning in warnings" :key="warning">{{ warning }}</li></ul>
           </div>
           <section v-if="selectedRun.answer" class="detail-block">
-            <span class="eyebrow">研究结论</span>
+            <span class="eyebrow">{{ selectedRun.failureCode ? '未完成 · 已保存进度' : '研究结论' }}</span>
             <MarkdownContent class="detail-answer" :content="selectedRun.answer" :sources="selectedRun.sources" />
           </section>
           <section v-if="selectedRun.failureCode" class="detail-block detail-failure">
             <span class="eyebrow">研究未完成</span>
+            <p v-if="selectedRun.failureCode === 'TEMPORARILY_UNAVAILABLE'">模型服务暂时不可用或响应超时。已保存的源码仍可用于新任务。</p>
+            <p v-if="selectedRun.budget?.exhaustionReason === 'MAX_MODEL_TOKENS'">本次规划已达到 Token 预算，后续文件未继续读取。</p>
+            <p v-if="selectedRun.failureCode === 'REPOSITORY_NO_SOURCE_EVIDENCE'">没有读到可核对的源码行，请检查项目版本和文件清单。</p>
             <p>{{ selectedRun.failureCode }}<template v-if="selectedRun.failureMessage"> · {{ selectedRun.failureMessage }}</template></p>
           </section>
           <section v-if="selectedRun.citationDetails?.length" class="detail-block detail-sources">
@@ -410,9 +413,19 @@ onUnmounted(() => {
             <dl class="detail-metrics">
               <div v-if="selectedRun.requestedModel"><dt>选择的模型</dt><dd>{{ modelChoiceLabel(selectedRun.requestedModel) }}</dd></div>
               <div><dt>响应模型</dt><dd>{{ selectedRun.modelName ?? '—' }}</dd></div>
-              <div><dt>Token</dt><dd>{{ totalTokens(selectedRun) }}</dd></div>
+              <div>
+                <dt>Token</dt><dd>
+                  {{ selectedRun.failureCode && selectedRun.budget && selectedRun.promptTokens == null
+                    ? selectedRun.budget.usedModelTokens + '（规划阶段）' : totalTokens(selectedRun) }}
+                </dd>
+              </div>
               <div><dt>工具轮次</dt><dd>{{ selectedRun.toolRounds }}</dd></div>
-              <div><dt>估算费用</dt><dd>{{ formatCost(selectedRun.estimatedCostCny) }}</dd></div>
+              <div>
+                <dt>估算费用</dt><dd>
+                  {{ selectedRun.failureCode && selectedRun.budget && selectedRun.estimatedCostCny == null
+                    ? formatCost(selectedRun.budget.estimatedCostCny) + '（规划阶段）' : formatCost(selectedRun.estimatedCostCny) }}
+                </dd>
+              </div>
               <div><dt>价格生效日</dt><dd>{{ selectedRun.pricingEffectiveDate ?? '—' }}</dd></div>
               <div><dt>Trace ID</dt><dd><code>{{ selectedRun.traceId }}</code></dd></div>
             </dl>

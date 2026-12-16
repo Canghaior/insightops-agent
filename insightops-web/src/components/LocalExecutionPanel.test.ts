@@ -115,13 +115,14 @@ it('renders new test discrimination separately from original coverage and shows 
   expect(host.textContent).toContain('mvn -Dtest=MoneyTest test')
 })
 
-it('requests DeepSeek Pro on a historical run without changing its original model', async () => {
+it('requests Flash thinking on a historical run without changing its original model', async () => {
   const parent = { ...run, canContinue: true, patchSha256: 'c'.repeat(64) }
   apiClient.defaults.adapter = async config => {
     let data: unknown = { run: parent, events: [] }
     if (config.url?.endsWith('/local-execution')) {
       data = { enabled: true, taskReady: true, workspaces: [], models: [
         { id: 'deepseek-flash', label: 'Flash', provider: 'deepseek' },
+        { id: 'deepseek-flash-thinking', label: 'Flash thinking', provider: 'deepseek' },
         { id: 'deepseek-v4-pro', label: 'Pro', provider: 'deepseek' },
       ], runs: [parent] }
     } else if (config.method === 'post') {
@@ -135,10 +136,10 @@ it('requests DeepSeek Pro on a historical run without changing its original mode
   button.click()
   await nextTick()
   const form = host.querySelector<HTMLFormElement>('form[aria-label="继续试改"]')!
-  expect(form.querySelector('select')?.value).toBe('deepseek-v4-pro')
+  expect(form.querySelector('select')?.value).toBe('deepseek-flash-thinking')
   form.dispatchEvent(new Event('submit', { cancelable: true }))
   await settle()
-  expect(saved?.modelChoice).toBe('deepseek-v4-pro')
+  expect(saved?.modelChoice).toBe('deepseek-flash-thinking')
   expect(parent.input.modelChoice).toBe('gpt-6.2-astra')
 })
 

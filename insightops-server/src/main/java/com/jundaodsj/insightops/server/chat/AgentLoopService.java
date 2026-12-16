@@ -161,6 +161,9 @@ public class AgentLoopService {
         int planRevision = 0;
         var duplicateRounds = new DuplicateRounds();
         int maxRounds = Math.max(1, Math.min(48, modelProperties.maxToolRounds()));
+        boolean repositoryRun = request.repository() != null;
+        if (repositoryRun) maxRounds = Math.min(maxRounds, 6);
+        boolean requestedEvidence = false;
         AgentOrchestrationStore.RunLimits limits = limits();
         AgentCheckpointService.RecoveryState recovery = null;
         if (request.recoveryCheckpointId() != null) {
@@ -217,6 +220,17 @@ public class AgentLoopService {
             }
             for (int round = 1; round <= maxRounds; round++) {
                 ensureActive(active);
+                // Stop building context while there is room for one synthesis request.
+                if (repositoryRun && !citations.isEmpty() && !budget.exhausted()) {
+                    long used = budget.snapshot().usedModelTokens();
+                    long reserve = Math.min(limits.maxModelTokens() / 3, 96_000L);
+                    if (used >= limits.maxModelTokens() - reserve
+                            || evidence.stream().mapToInt(String::length).sum() >= 64_000) {
+                        evidence.add("\n已为最终回答预留预算，请说明未覆盖范围。\n");
+                        return complete(request.runId(), planHandle, budget, listener,
+                                evidence, sourceUrls, citations, planningUsage, executedNodes, true, "LIMIT_REACHED");
+                    }
+                }
                 if (!budget.canPlan() || budget.exhausted()) {
                     budget.exhaust(budget.exhaustionReason() == null
                             ? "RUN_EXECUTION_BUDGET" : budget.exhaustionReason());
@@ -233,7 +247,13 @@ public class AgentLoopService {
                     String systemPrompt = repositoryPlannerPrompt == null
                             ? plannerPrompt(request.workspaceId(), request.userId(), profile, request.scope())
                             : repositoryPlannerPrompt + request.scope().guidance();
-                    if (trimExchanges(exchanges, contextCharacters() - systemPrompt.length() - effectiveUserPrompt.length())) {
+                    int window = contextCharacters();
+                    if (repositoryRun) {
+                        window = Math.min(window, 32_000);
+                        systemPrompt += "\n本轮为第 " + round + "/" + maxRounds + " 轮。需引用文件行号时先用 repository_read_files 读取。";
+                        if (requestedEvidence) systemPrompt += "\n上一轮没有取得源码正文。请读取与问题相关的项目文件。";
+                    }
+                    if (trimExchanges(exchanges, window - systemPrompt.length() - effectiveUserPrompt.length())) {
                         continuation = null;
                     }
                     plan = planningGateway.plan(new AgentPlanRequest(
@@ -258,6 +278,12 @@ public class AgentLoopService {
                         totalTokens(plan.usage()), planCost);
                 persistBudget(request.runId(), budget, listener);
                 if (plan.toolCalls().isEmpty()) {
+                    if (repositoryRun && planningBudgetAvailable && citations.isEmpty() && !requestedEvidence
+                            && round < maxRounds) {
+                        requestedEvidence = true;
+                        continuation = null;
+                        continue;
+                    }
                     boolean limited = budget.exhaustionReason() != null;
                     return complete(request.runId(), planHandle, budget, listener,
                             evidence, sourceUrls, citations, planningUsage, executedNodes,
@@ -440,7 +466,11 @@ public class AgentLoopService {
                 boolean cancelled = false;
                 boolean waitingApproval = false;
                 for (NodeOutcome outcome : outcomes) {
-                    exchanges.add(new ToolExchange(outcome.call(), outcome.modelObservation()));
+                    String observation = outcome.modelObservation();
+                    if (repositoryRun && outcome.result() != null && RepositoryAnalysisTools.READ_FILES.equals(outcome.call().name())) {
+                        observation = json(RepositoryAnalysisTools.forModel(outcome.result().observation(), true));
+                    }
+                    exchanges.add(new ToolExchange(outcome.call(), observation));
                     auditObservation(
                             request.runId(), outcome.observationStep(), round, outcome.call(),
                             outcome.auditStatus(), outcome.auditOutput(), outcome.errorCode());
@@ -873,12 +903,15 @@ public class AgentLoopService {
             List<ChatCitation> citations,
             Map<String, Integer> citationSequences) {
         int used = evidence.stream().mapToInt(String::length).sum();
-        int remaining = contextCharacters() - used - EVIDENCE_LIMIT.length();
-        if (remaining <= 0) return;
         boolean repositoryObservation = RepositoryAnalysisTools.isRepositoryTool(result.toolName());
+        int window = repositoryObservation ? Math.min(contextCharacters(), 96_000) : contextCharacters();
+        int remaining = window - used - EVIDENCE_LIMIT.length();
+        if (remaining <= 0) return;
+        // Navigation helps the planner, but must not crowd source lines out of the final context.
+        if (repositoryObservation && !RepositoryAnalysisTools.READ_FILES.equals(result.toolName()) && used >= 12_000) return;
         String prompt = repositoryObservation
                 ? "\n<repository_observation tool=\"" + result.toolName() + "\">\n"
-                        + modelObservation(result) + "\n</repository_observation>\n"
+                        + json(RepositoryAnalysisTools.forModel(result.observation(), false)) + "\n</repository_observation>\n"
                 : result.systemPromptAppendix();
         int referenceCharacters = repositoryObservation && !result.citations().isEmpty()
                 ? 64 + result.citations().stream().mapToInt(citation -> 64 + citation.title().length() * 2).sum() : 0;

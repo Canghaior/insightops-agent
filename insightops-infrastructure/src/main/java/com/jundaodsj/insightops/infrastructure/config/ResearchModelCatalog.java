@@ -34,7 +34,12 @@ public class ResearchModelCatalog {
 
     public ResearchModel resolve(String id) {
         if (id == null || id.isBlank()) {
-            if (deepSeekConfigured || !openAiEnabled) return null;
+            // Persist a concrete default for new runs, including the thinking mode.
+            if (deepSeekConfigured) return available().stream()
+                    .filter(m -> "deepseek".equals(m.provider()) && m.modelId().equals(deepSeek.model())
+                            && m.thinking() == deepSeek.thinkingEnabled())
+                    .findFirst().orElse(null);
+            if (!openAiEnabled) return null;
             return available().stream().findFirst().orElseThrow(() -> new IllegalArgumentException("没有可用的研究模型。"));
         }
         var target = ResearchModel.fromId(id);

@@ -11,10 +11,11 @@ function projectFile(path: string, content = 'project text') {
 describe('repository imports of a running project', () => {
   it('leaves runtime logs outside the snapshot and includes the build manifest and sources', async () => {
     const selection = selectRepository([
+      projectFile('.work/runs/result.json'), projectFile('backend/.pytest_cache/a'),
       projectFile('logs/runtime.log'), projectFile('logs/runtime.log.2026-11-27'),
       projectFile('pom.xml'), projectFile('src/Order.java'),
     ])
-    expect(selection.ignored).toBe(2)
+    expect(selection.ignored).toBe(4)
     const batch = await repositoryBatches(selection).next()
     expect(JSON.parse(await batch.value!.text()).map((part: { path: string }) => part.path))
       .toEqual(['pom.xml', 'src/Order.java'])

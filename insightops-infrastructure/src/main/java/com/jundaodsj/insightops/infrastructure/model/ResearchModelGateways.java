@@ -35,6 +35,7 @@ public class ResearchModelGateways implements StreamingChatModelGateway, AgentPl
     private final ObjectProvider<SpringAiDeepSeekChatModelGateway> defaultChat;
     private final ObjectProvider<SpringAiDeepSeekPlanningModelGateway> defaultPlanner;
     private final ResearchModelCatalog catalog;
+    private final OpenAIClient deepSeekClient;
     private final OpenAIClient openAiClient;
 
     public ResearchModelGateways(DeepSeekModelProperties settings, ResearchModelCatalog catalog,
@@ -50,6 +51,12 @@ public class ResearchModelGateways implements StreamingChatModelGateway, AgentPl
         this.openAiClient = openAiKey.isBlank() ? null : new OpenAIClientImpl(ClientOptions.builder()
                 .httpClient(SpringAiOpenAiHttpClient.builder().timeout(timeout).build())
                 .apiKey(openAiKey).baseUrl(openAiUrl).timeout(timeout).maxRetries(settings.maxRetries()).build());
+        // Bind the stream transport timeout as well as the per-request chat option.
+        this.deepSeekClient = !settings.enabled() || deepSeekKey.isBlank() ? null :
+                new OpenAIClientImpl(ClientOptions.builder()
+                        .httpClient(SpringAiOpenAiHttpClient.builder().timeout(timeout).build())
+                        .apiKey(deepSeekKey).baseUrl(settings.baseUrl()).timeout(timeout)
+                        .maxRetries(settings.maxRetries()).build());
         var responsesPlanner = openAiClient == null ? null : new OpenAiResponsesPlanningGateway(openAiClient);
         Map<String, ChatModel> clients = new HashMap<>();
         for (var choice : catalog.available()) {
@@ -59,7 +66,8 @@ public class ResearchModelGateways implements StreamingChatModelGateway, AgentPl
                         .baseUrl(openAi ? openAiUrl : settings.baseUrl()).apiKey(openAi ? openAiKey : deepSeekKey)
                         .model(choice.modelId()).maxRetries(settings.maxRetries())
                         .timeout(timeout).build());
-                if (openAi) builder.openAiClient(openAiClient).openAiClientAsync(openAiClient.async());
+                var transport = openAi ? openAiClient : deepSeekClient;
+                builder.openAiClient(transport).openAiClientAsync(transport.async());
                 return builder.build();
             });
             models.put(choice, new Adapters(new SpringAiDeepSeekChatModelGateway(client, settings, choice),
@@ -84,6 +92,7 @@ public class ResearchModelGateways implements StreamingChatModelGateway, AgentPl
 
     @Override
     public void close() {
+        if (deepSeekClient != null) deepSeekClient.close();
         if (openAiClient != null) openAiClient.close();
     }
 

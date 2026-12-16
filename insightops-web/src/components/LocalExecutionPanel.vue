@@ -91,7 +91,9 @@ async function load() {
     if (disposed) return
     overview.value = information
     selectedWorkspace.value = props.reportLocation && information.workspaces.length > 1 ? '' : information.workspaces[0]?.id ?? ''
-    selectedModel.value = information.models.find(model => model.id === 'deepseek-v4-pro')?.id ?? information.models[0]?.id ?? ''
+    selectedModel.value = information.models.find(model => model.id === 'deepseek-flash-thinking')?.id
+      ?? information.models.find(model => model.id === 'deepseek-flash')?.id
+      ?? information.models[0]?.id ?? ''
     const initial = props.initialRunId ?? information.runs[0]?.id
     if (initial) await inspect(initial)
   } catch (cause) {

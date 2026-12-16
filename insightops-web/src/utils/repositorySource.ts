@@ -4,7 +4,7 @@ const maxPartCharacters = 128 * 1024
 const maxPathLength = 400
 const excludedPaths = new Set([
   '.git', '.gradle', '.hg', '.idea', '.svn', '__pycache__', 'node_modules', 'target', 'build', 'dist',
-  '.next', '.venv', 'coverage', '.ds_store',
+  '.work', '.pytest_cache', '.ruff_cache', '.mypy_cache', '.tox', '.cache', '.next', '.venv', 'coverage', '.ds_store',
 ])
 const excludedNames = new Set(['.npmrc', '.pypirc', '.netrc', 'id_rsa', 'id_ed25519'])
 const binaryOrKey = /\.(?:pem|key|p12|pfx|jks|keystore|class|jar|war|exe|dll|so|dylib|o|a|pdb|png|jpe?g|gif|webp|ico|bmp|pdf|zip|gz|xz|bz2|7z|rar|tar|woff2?|ttf|mp[34]|mov|webm)$/i

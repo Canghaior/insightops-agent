@@ -8,6 +8,23 @@ import static com.jundaodsj.insightops.tool.application.registry.AgentToolNames.
 import static org.assertj.core.api.Assertions.*;
 
 class ResearchScopeTest {
+    @Test void projectFocusDoesNotHideTheRepositoryOrWidenAnExplicitSourceRestriction() {
+        var label = "整仓分析 · 求职填写助手-当前版本\n本次只分析以下内容：\n1. 程序启动入口。\n"
+                + "优先读取以下内容：\nREADME.md\npyproject.toml\n不要读取 .work、临时目录、缓存目录、\n"
+                + "历史测试输出及无关文件。\n本次不要进行全面代码审查，不要逐个分析全部源码文件，"
+                + "不要修改代码。\n如果证据不足，列出尚未确认的内容即可，不要持续扩大搜索范围。";
+        var scope = ResearchScope.repository(label);
+        assertThat(scope.effective()).isEqualTo("LOCAL");
+        assertThat(scope.allows("repository_read_files")).isTrue();
+        assertThat(scope.allows(GITHUB_RELEASE_LIST)).isFalse();
+        assertThat(ResearchScope.resolve(label, scope.requested(), scope.effective()).effective()).isEqualTo("LOCAL");
+        assertThat(ResearchScope.resolve(label, "PROVIDED", "LOCAL").providedOnly()).isTrue();
+        assertThat(ResearchScope.resolve(label, "AUTO", "PROVIDED").providedOnly()).isTrue();
+        for (String restriction : List.of("仅依据材料评估", "只用我给的材料", "仅限以下信息", "只分析以下文件内容")) {
+            assertThat(ResearchScope.repository(label + "\n" + restriction).providedOnly()).as(restriction).isTrue();
+        }
+    }
+
     @Test void suppliedInputsOnlyEvenWithoutNumberedSourcesOrUpgradeKeyword() {
         for (String input : List.of("仅依据材料评估", "禁止联网，仅依据材料评估", "仅所给材料", "仅根据下列资料", "只用本轮提供的内容", "只用我给的材料", "禁止额外检索知识库", "只参考附件",
                 "请限定在给定资料", "只根据我提供的内容", "仅限以下信息", "仅用下列证据",

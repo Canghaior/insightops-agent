@@ -66,6 +66,17 @@ class RepositorySnapshotTest {
     }
 
     @Test
+    void ignoresTemporaryDirectoriesAndPrioritizesActualEntryPoints() throws IOException {
+        var source = read(List.of(file(".work/temp/out.py", "sensitive"),
+                file("module/.Pytest_cache/a", "sensitive"), file("nested/.ruff_cache/b", "sensitive"),
+                file("a.py", "normal"), file("pyproject.toml", "name")));
+        assertThat(source.fileCount()).isEqualTo(2);
+        assertThat(source.initialOutline().get("samplePaths")).isEqualTo(List.of("pyproject.toml", "a.py"));
+        assertThat(source.search("sensitive", "", 0).hits()).isEmpty();
+        assertThatThrownBy(() -> source.readFile(".work/temp/out.py", 1, 1)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void rejectsPathsOutsideTheSnapshotAndRepeatedEntries() throws IOException {
         for (String path : List.of("../outside", "src/../../outside", ".git", ".env", "a/keys/deploy.pem")) {
             var files = List.of(file(path, "not included"));

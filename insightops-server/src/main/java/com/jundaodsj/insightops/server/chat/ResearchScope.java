@@ -83,10 +83,22 @@ public final class ResearchScope {
 
     public static ResearchScope from(String prompt) { return resolve(prompt, null, null); }
 
+    // Limit analysis topics, not sources. Never strip an explicit materials-only restriction.
+    private static final Pattern PROJECT_FOCUS = Pattern.compile(
+            "(?m)(^|[，,。；;！!？?：:\\n])\\s*(?:请|本次|本轮|这次|此次)*"
+            + "(?:(?:只|仅)(?:分析|检查|关注|审查|说明)(?:以下|下列|如下)(?:内容|问题|方面|几点|部分|模块)"
+            + "|(?:不要|请勿|无需|避免)(?:持续|继续|反复|再)?扩大(?:搜索|检索|分析)范围)"
+            + "(?=\\s*(?:[，,。；;！!？?：:]|$))");
+
+    public static ResearchScope repository(String label) {
+        return resolve(label, "AUTO", "LOCAL");
+    }
+
     /** A selector or a checkpoint may narrow the user's instructions, never relax them. */
     public static ResearchScope resolve(String prompt, String selector, String ceiling) {
         String choice = selector == null ? "AUTO" : selector;
-        Mode effective = infer(prompt);
+        boolean project = "LOCAL".equals(ceiling) && prompt != null && prompt.startsWith("整仓分析 · ");
+        Mode effective = infer(project ? PROJECT_FOCUS.matcher(prompt).replaceAll("$1") : prompt);
         if (!"AUTO".equals(choice)) effective = stricter(effective, Mode.valueOf(choice));
         if (ceiling != null) effective = stricter(effective, Mode.valueOf(ceiling));
         return new ResearchScope(effective, choice);

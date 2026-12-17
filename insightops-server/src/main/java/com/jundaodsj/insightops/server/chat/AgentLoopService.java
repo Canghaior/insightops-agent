@@ -274,7 +274,13 @@ public class AgentLoopService {
                     recordPlan(request.runId(), planStep, round, plan, planStartedAt);
                 }
                 catch (RuntimeException exception) {
-                    recordFailedPlan(request.runId(), planStep, round, exception, planStartedAt);
+                    // Virtual-thread JDBC closes its socket if the interrupt flag is set.
+                    boolean interrupted = Thread.interrupted();
+                    try {
+                        recordFailedPlan(request.runId(), planStep, round, exception, planStartedAt);
+                    } finally {
+                        if (interrupted) Thread.currentThread().interrupt();
+                    }
                     throw exception;
                 }
 
@@ -525,23 +531,19 @@ public class AgentLoopService {
                     evidence, sourceUrls, citations, planningUsage, executedNodes,
                     true, "LIMIT_REACHED");
         }
-        catch (AgentLoopPausedException exception) {
-            closeBudget(request.runId(), budget);
-            settlePlanningCost(request, planningUsage);
-            throw exception;
-        }
-        catch (AgentLoopException exception) {
-            closeBudget(request.runId(), budget);
-            settlePlanningCost(request, planningUsage);
-            orchestrationStore.finishPlan(planHandle.planId(),
-                    "CANCELLED".equals(exception.errorCode()) ? "CANCELLED" : "FAILED",
-                    Instant.now());
-            throw exception;
-        }
         catch (RuntimeException exception) {
-            closeBudget(request.runId(), budget);
-            settlePlanningCost(request, planningUsage);
-            orchestrationStore.finishPlan(planHandle.planId(), "FAILED", Instant.now());
+            boolean interrupted = Thread.interrupted();
+            try {
+                closeBudget(request.runId(), budget);
+                settlePlanningCost(request, planningUsage);
+                if (!(exception instanceof AgentLoopPausedException)) {
+                    boolean cancelled = exception instanceof AgentLoopException failure
+                            && "CANCELLED".equals(failure.errorCode());
+                    orchestrationStore.finishPlan(planHandle.planId(), cancelled ? "CANCELLED" : "FAILED", Instant.now());
+                }
+            } finally {
+                if (interrupted) Thread.currentThread().interrupt();
+            }
             throw exception;
         }
     }

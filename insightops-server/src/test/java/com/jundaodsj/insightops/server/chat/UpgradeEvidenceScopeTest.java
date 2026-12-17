@@ -5,6 +5,28 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class UpgradeEvidenceScopeTest {
+    @Test void namedOriginalFailuresRemainSeparateFromPriorVersionAndResearchActions() {
+        var scope = UpgradeEvidenceScope.parse("""
+                仅依据以下材料评估从 9.3 升级至 9.4。
+                [D7] 9.4 本轮业务测试中退货失败，入库失败，出库通过。
+                [D8] 旧版回归全部通过。
+                """);
+        String steps = """
+                [D7] 建议复现失败，定位根因并修复。
+                [D7] 修复后复测退货原失败项，观察是否恢复为通过。
+                [D7] 修复后复测入库原失败项，观察是否恢复为通过。
+                [D7] 对出库通过项及退货、入库关联流程做回归测试。
+                """;
+        assertThat(scope.followUp(steps)).isEmpty();
+        assertThat(scope.followUp(steps.replace("入库原失败项", "退款原失败项"))).contains("复测");
+        assertThat(scope.review("[D8] 旧版回归全部通过。")).isEmpty();
+        assertThat(scope.review("[D8] 旧版回归全部通过。未说明是否覆盖 9.4 的退货。")).isEmpty();
+        assertThat(scope.review("[D8] 旧版回归失败。")).isNotEmpty();
+        assertThat(scope.review("[D8] 9.4 业务测试全部通过。")).contains("缺少同句编号支持");
+        assertThat(scope.review("未执行业务测试\n本次研究仅分析材料，未执行任何业务测试或回归测试。"))
+                .contains("指本次研究").doesNotContain("缺少同句编号支持");
+    }
+
     @Test
     void missingHistoryAndExplicitExclusionCannotProveNonExecutionOrAbsence() {
         var scope = UpgradeEvidenceScope.parse("仅按材料评估升级，业务测试情况？\n[A4] 搜索修复未回移。\n[B5] 工单关闭");

@@ -164,7 +164,10 @@ record UpgradeEvidenceScope(Set<String> labels, Map<String, Evidence> testSource
         }
         var batch = new LinkedHashSet<String>();
         for (String item : target.split(ITEM_SEPARATOR)) {
-            if (!items.containsKey(item)) item = item.replaceFirst("(?:项|用例|场景|流程|测试)$", "");
+            if (!items.containsKey(item)) {
+                // A qualifier after a named check does not extend it to all failures.
+                item = item.replaceFirst("(?:原?失败(?:项|用例|场景|流程)|项|用例|场景|流程|测试)$", "");
+            }
             if (items.get(item) != ItemStatus.FAILED) return false;
             batch.add(item);
         }
@@ -323,7 +326,8 @@ record UpgradeEvidenceScope(Set<String> labels, Map<String, Evidence> testSource
         return "\n本题为限定资料的升级评估。项目历史仅据用户明示事实。"
                 + (testSources.isEmpty() ? "编号材料未识别到测试记录，若正文也无明示，项目业务测试情况未知。"
                 : "可能涉及测试的编号为 " + String.join("、", testSources.keySet()) + "，须核实原文、逐项引用，编号本身不证明执行。")
-                + "未测项目应安排首次测试，缺记录时先索取记录。针对明确失败再复现、定位、修复、复测并做关联回归。逐个核对版本。未通过说明执行过，未提供记录不能证明未执行。本次研究的动作另列，不能作为历史依据。\n";
+                + "未测项目应安排首次测试，缺记录时先索取记录。针对明确失败再复现、定位、修复、复测并做关联回归。逐个核对版本。未通过说明执行过，未提供记录不能证明未执行。"
+                + "业务验证状态写项目在材料中已有的执行结果并附编号。本次研究的动作另列，主语写明本次研究，不要单独写未执行业务测试。\n";
     }
 
     // Preserve adjacent headings, but never let a second source borrow the first source's outcome.
@@ -422,7 +426,20 @@ record UpgradeEvidenceScope(Set<String> labels, Map<String, Evidence> testSource
                     ? lines.get(i + 1) : assertion;
             var ref = REFERENCE.matcher(cited);
             String key = ref.find() ? ref.group() : "";
+            if (key.isEmpty() && assertion.matches("未执行业务测试[。.]?")
+                    && cited.matches("本次(?:研究|分析)(?:仅|只)[^。]*未执行(?:任何)?业务测试(?:或回归测试)?[。.]?")) {
+                // Clarify a heading about this analysis without overwriting project history.
+                warnings.add("“未执行业务测试”指本次研究未运行测试。项目的实际测试结果应按各版本的材料分别核对。");
+                continue;
+            }
             Evidence fact = testSources.get(key);
+            if (fact != null && !fact.business() && namedCheck && !BUSINESS.matcher(assertion).find()) {
+                // A version mentioned only as a gap does not describe the cited check.
+                String factual = java.util.Arrays.stream(assertion.split("[，。；,;]"))
+                        .filter(part -> !MISSING.matcher(part).find()).collect(Collectors.joining("，"));
+                if (fact.execution() == claim.execution() && fact.versions().equals(evidence(factual).versions())
+                        && !fact.unsupportedResult(claim) && !fact.detail.ambiguous()) continue;
+            }
             if (fact != null && fact.previous != null && claim.previous != null
                     && (fact.previous.execution() != claim.previous.execution()
                     || fact.previous.unsupportedResult(claim.previous))) {
@@ -439,7 +456,8 @@ record UpgradeEvidenceScope(Set<String> labels, Map<String, Evidence> testSource
                         && f.applies(target) && f.execution() != Execution.NO_RECORD)
                         ? "请使用对应版本已有的业务测试记录标注来源。"
                         : "没有明确记录时，业务测试情况未知。";
-                warnings.add("第 " + (i + 1) + " 个非空行 " + key + " 的测试判断缺少同句编号支持。" + reason);
+                warnings.add("第 " + (i + 1) + " 个非空行" + (key.isEmpty() ? "" : " " + key + " ")
+                        + "的测试判断缺少同句编号支持。" + reason);
                 continue;
             }
             var detail = evidence(cited);

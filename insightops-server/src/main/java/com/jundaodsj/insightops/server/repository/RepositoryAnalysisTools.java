@@ -104,7 +104,10 @@ public final class RepositoryAnalysisTools {
             var view = new java.util.LinkedHashMap<String, Object>();
             view.put("path", file.path());
             view.put("numberedLines", text.toString());
-            if (shown < file.lines().size()) view.put("previewThrough", file.lines().getLast().line());
+            if (shown > 0 && shown < file.lines().size()) {
+                view.put("previewThrough", file.lines().get(shown - 1).line());
+                view.put("readThrough", file.lines().getLast().line());
+            }
             view.put("nextLine", file.nextLine());
             compact.add(view);
         }

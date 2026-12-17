@@ -162,7 +162,7 @@ public class AgentLoopService {
         var duplicateRounds = new DuplicateRounds();
         int maxRounds = Math.max(1, Math.min(48, modelProperties.maxToolRounds()));
         boolean repositoryRun = request.repository() != null;
-        if (repositoryRun) maxRounds = Math.min(maxRounds, 6);
+        int lastSourceRound = 0;
         boolean requestedEvidence = false;
         AgentOrchestrationStore.RunLimits limits = limits();
         AgentCheckpointService.RecoveryState recovery = null;
@@ -220,6 +220,14 @@ public class AgentLoopService {
             }
             for (int round = 1; round <= maxRounds; round++) {
                 ensureActive(active);
+                // Productive reads can continue up to the configured limit. Limit navigation
+                // without new source evidence, including invalid plans that skip execution.
+                if (repositoryRun && round - lastSourceRound > 6) {
+                    budget.exhaust("REPOSITORY_NO_PROGRESS");
+                    appendBudgetLimitation(evidence, budget.exhaustionReason());
+                    return complete(request.runId(), planHandle, budget, listener,
+                            evidence, sourceUrls, citations, planningUsage, executedNodes, true, "LIMIT_REACHED");
+                }
                 // Stop building context while there is room for one synthesis request.
                 if (repositoryRun && !citations.isEmpty() && !budget.exhausted()) {
                     long used = budget.snapshot().usedModelTokens();
@@ -368,7 +376,7 @@ public class AgentLoopService {
                     if (!budget.exhausted() && budget.exhaustionReason() == null
                             && duplicateRounds.reached(round, graphResult.outcomes().stream()
                                     .map(ConditionalGraphExecutionService.NodeOutcome::errorCode).toList())) {
-                        stopDuplicatePlanning(request, budget);
+                        duplicateRounds.stopPlanning(request, budget);
                     }
                     if (budget.exhausted() || budget.exhaustionReason() != null) {
                         appendBudgetLimitation(evidence, budget.exhaustionReason());
@@ -465,6 +473,7 @@ public class AgentLoopService {
 
                 boolean cancelled = false;
                 boolean waitingApproval = false;
+                int previousSources = citations.size();
                 for (NodeOutcome outcome : outcomes) {
                     String observation = outcome.modelObservation();
                     if (repositoryRun && outcome.result() != null && RepositoryAnalysisTools.READ_FILES.equals(outcome.call().name())) {
@@ -482,6 +491,7 @@ public class AgentLoopService {
                     if ("CANCELLED".equals(outcome.nodeStatus())) cancelled = true;
                     if ("WAITING_APPROVAL".equals(outcome.nodeStatus())) waitingApproval = true;
                 }
+                if (repositoryRun && citations.size() > previousSources) lastSourceRound = round;
                 previousLayer = nodes.stream().map(AgentOrchestrationStore.PlanNode::id).toList();
                 persistBudget(request.runId(), budget, listener);
                 safePoint(request, planHandle, budget, evidence, sourceUrls,
@@ -496,7 +506,7 @@ public class AgentLoopService {
                 }
                 if (!budget.exhausted() && budget.exhaustionReason() == null
                         && duplicateRounds.reached(round, outcomes.stream().map(NodeOutcome::errorCode).toList())) {
-                    stopDuplicatePlanning(request, budget);
+                    duplicateRounds.stopPlanning(request, budget);
                 }
                 if (budget.exhausted() || budget.exhaustionReason() != null) {
                     if (budget.exhaustionReason() == null) {
@@ -1014,24 +1024,37 @@ public class AgentLoopService {
         }
     }
 
-    /** Count whole rounds, never individual calls, retries, errors, or a branch skipped on its own. */
+    /** Only duplicates and deterministic refusals stall a whole round. Transient errors reset it. */
     static final class DuplicateRounds {
         private static final int LIMIT = 3;
         private int last;
         private int streak;
+        private boolean denied;
+
+        private static boolean policyDenied(String code) {
+            return "SCOPE_PROVIDED_ONLY".equals(code) || "SCOPE_NETWORK_FORBIDDEN".equals(code)
+                    || "MCP_TOOL_NOT_ALLOWED".equals(code) || "TOOL_NOT_ALLOWED_IN_CONTEXT".equals(code);
+        }
 
         boolean reached(int round, List<String> reasons) {
-            boolean duplicatesOnly = reasons.contains("DUPLICATE_TOOL_CALL") && reasons.stream().allMatch(
-                    reason -> "DUPLICATE_TOOL_CALL".equals(reason) || "BRANCH_CONDITION_NOT_MATCHED".equals(reason));
-            if (!duplicatesOnly || round != last + 1) streak = 0;
+            boolean refusal = reasons.stream().anyMatch(DuplicateRounds::policyDenied);
+            boolean stalled = (refusal || reasons.contains("DUPLICATE_TOOL_CALL")) && reasons.stream().allMatch(
+                    reason -> policyDenied(reason) || "DUPLICATE_TOOL_CALL".equals(reason)
+                            || "BRANCH_CONDITION_NOT_MATCHED".equals(reason));
+            if (!stalled || round != last + 1) {
+                streak = 0;
+                denied = false;
+            }
             last = round;
-            return duplicatesOnly && ++streak >= LIMIT;
+            if (!stalled) return false;
+            denied |= refusal;
+            return ++streak >= LIMIT;
         }
-    }
 
-    private static void stopDuplicatePlanning(LoopRequest request, AgentRunExecutionBudget budget) {
-        budget.exhaust("DUPLICATE_PLANNING_LIMIT");
-        request.scope().recordPlanningStop(DuplicateRounds.LIMIT);
+        void stopPlanning(LoopRequest request, AgentRunExecutionBudget budget) {
+            budget.exhaust(denied ? "POLICY_PLANNING_LIMIT" : "DUPLICATE_PLANNING_LIMIT");
+            request.scope().recordPlanningStop(LIMIT, denied);
+        }
     }
 
     private static void appendBudgetLimitation(List<String> evidence, String reason) {

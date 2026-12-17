@@ -409,6 +409,10 @@ record UpgradeEvidenceScope(Set<String> labels, Map<String, Evidence> testSource
                 }
             }
             // Check the factual prefix even when the sentence continues with a recommendation.
+            // Separate the observation from an explicit non-inference or a proposed
+            // verification criterion. Keep any factual result before the qualifier.
+            line = line.replaceAll("[，,；;。]不能据此(?:证明|推断|认定|确认|说明)[^，,；;。]*", "");
+            line = line.replaceAll("((?:复测|重测|重跑|重新执行)[^，,；;。]*)[，,]确认(?:结果转为|[^，,；;。]{0,20}是否)[^，,；;。]*", "$1");
             var marker = ACTION.matcher(line);
             String assertion = marker.find() ? line.substring(0, marker.start()).strip() : line;
             boolean statusOnly = assertion.matches("(?:\\[[^]]+]\\s*)?(?:业务(?:测试|验证)(?:状态|情况)?[：:]\\s*)?"

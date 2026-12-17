@@ -22,6 +22,13 @@ class UpgradeEvidenceScopeTest {
         assertThat(scope.review("[D8] 旧版回归全部通过。")).isEmpty();
         assertThat(scope.review("[D8] 旧版回归全部通过。未说明是否覆盖 9.4 的退货。")).isEmpty();
         assertThat(scope.review("[D8] 旧版回归失败。")).isNotEmpty();
+        assertThat(scope.review("""
+                [D8] 旧版回归全部通过；未说明版本，不能据此证明 9.4 已通过回归。
+                [D7] 修复后复测退货与入库原失败项，确认结果转为通过。
+                [D8] 在 9.4 上重新执行旧版回归用例，确认 9.4 是否仍全部通过。
+                """)).isEmpty();
+        assertThat(scope.review("[D7] 9.4 业务测试全部通过，不能据此证明 9.5 兼容。")).isNotEmpty();
+        assertThat(scope.review("[D7] 9.4 业务测试全部通过，建议复测入库，确认是否通过。")).isNotEmpty();
         assertThat(scope.review("[D8] 9.4 业务测试全部通过。")).contains("缺少同句编号支持");
         assertThat(scope.review("未执行业务测试\n本次研究仅分析材料，未执行任何业务测试或回归测试。"))
                 .contains("指本次研究").doesNotContain("缺少同句编号支持");

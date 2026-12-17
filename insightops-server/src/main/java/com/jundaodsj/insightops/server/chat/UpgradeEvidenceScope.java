@@ -413,17 +413,21 @@ record UpgradeEvidenceScope(Set<String> labels, Map<String, Evidence> testSource
             // verification criterion. Keep any factual result before the qualifier.
             line = line.replaceAll("[，,；;。]不能据此(?:证明|推断|认定|确认|说明)[^，,；;。]*", "");
             line = line.replaceAll("((?:复测|重测|重跑|重新执行)[^，,；;。]*)[，,]确认(?:结果转为|[^，,；;。]{0,20}是否)[^，,；;。]*", "$1");
+            if (!HISTORY.matcher(line).find()) {
+                line = line.replaceAll("((?:修复|修正|修补)后(?:复测|重测|重跑|重新执行)[^，,；;。]*)[，,]确认仍(?:然)?(?:全部|均|都)?通过(?=[。；;]|$)", "$1");
+            }
             var marker = ACTION.matcher(line);
             String assertion = marker.find() ? line.substring(0, marker.start()).strip() : line;
             boolean statusOnly = assertion.matches("(?:\\[[^]]+]\\s*)?(?:业务(?:测试|验证)(?:状态|情况)?[：:]\\s*)?"
-                    + "(?:已执行|未执行|尚未开始|全部通过|全通过|部分通过|全部失败|均失败|均通过|全部未通过)[。.]?");
+                    + "(?:已执行|未执行|尚未开始|全部通过|全通过|部分通过|部分失败|全部失败|均失败|均通过|全部未通过)[。.]?");
             boolean statusHeading = statusOnly && i > 0 && lines.get(i - 1).matches("业务(?:验证|测试)(?:执行)?(?:状态|情况|结果)?[：:]?");
             boolean namedCheck = REFERENCE.matcher(assertion).results().map(m -> testSources.get(m.group()))
                     .filter(java.util.Objects::nonNull).anyMatch(source -> source.detail.items.keySet()
                             .stream().anyMatch(assertion::contains));
             if (!BUSINESS.matcher(assertion).find() && !statusHeading && !namedCheck) continue;
             if (assertion.matches(".*(?:复现|排查|定位|观察|复测|重跑|再验)[^，。]*业务测试.*")) continue;
-            Evidence claim = evidence(assertion);
+            // A section title is a status, not the name of an additional test case.
+            Evidence claim = evidence(statusOnly ? assertion.replaceFirst("业务(?:测试|验证)(?:状态|情况)?[：:]\\s*", "") : assertion);
             if (claim.execution() == Execution.NO_RECORD) continue;
             String cited = (HEADING.matcher(assertion.strip()).matches() || statusOnly && !REFERENCE.matcher(assertion).find())
                     && i + 1 < lines.size()

@@ -22,6 +22,10 @@ class UpgradeEvidenceScopeTest {
         assertThat(scope.review("[D8] 旧版回归全部通过。")).isEmpty();
         assertThat(scope.review("[D8] 旧版回归全部通过。未说明是否覆盖 9.4 的退货。")).isEmpty();
         assertThat(scope.review("[D8] 旧版回归失败。")).isNotEmpty();
+        assertThat(scope.review("业务验证状态：部分失败\n[D7] 退货失败、入库失败、出库通过；[D8] 旧版回归全部通过。")).isEmpty();
+        assertThat(scope.review("业务验证状态：全部通过\n[D7] 退货失败、入库失败、出库通过。")).isNotEmpty();
+        assertThat(scope.review("[D8] 修复后重跑旧版回归，确认仍全部通过。")).isEmpty();
+        assertThat(scope.review("[D7] 已修复后重跑业务测试，确认仍全部通过。")).isNotEmpty();
         assertThat(scope.review("""
                 [D8] 旧版回归全部通过；未说明版本，不能据此证明 9.4 已通过回归。
                 [D7] 修复后复测退货与入库原失败项，确认结果转为通过。

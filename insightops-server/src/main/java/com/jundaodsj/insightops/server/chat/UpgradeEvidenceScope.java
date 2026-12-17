@@ -425,7 +425,8 @@ record UpgradeEvidenceScope(Set<String> labels, Map<String, Evidence> testSource
                     .filter(java.util.Objects::nonNull).anyMatch(source -> source.detail.items.keySet()
                             .stream().anyMatch(assertion::contains));
             if (!BUSINESS.matcher(assertion).find() && !statusHeading && !namedCheck) continue;
-            if (assertion.matches(".*(?:复现|排查|定位|观察|复测|重跑|再验)[^，。]*业务测试.*")) continue;
+            if (assertion.matches(".*(?:复现|排查|定位|观察|复测|重跑|再验)[^，。]*业务测试.*")
+                    && !HISTORY.matcher(assertion).find()) continue;
             // A section title is a status, not the name of an additional test case.
             Evidence claim = evidence(statusOnly ? assertion.replaceFirst("业务(?:测试|验证)(?:状态|情况)?[：:]\\s*", "") : assertion);
             if (claim.execution() == Execution.NO_RECORD) continue;

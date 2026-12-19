@@ -8,6 +8,28 @@ import static com.jundaodsj.insightops.tool.application.registry.AgentToolNames.
 import static org.assertj.core.api.Assertions.*;
 
 class ResearchScopeTest {
+    @Test void denyRemoteAccessWhilePermissionIsMissingOrPending() {
+        for (String prompt : List.of("网络检索在本次任务中不被允许", "外部查询尚未获得许可",
+                "外查目前还没有得到批准", "访问公网仍待授权", "联网检索，暂未取得许可",
+                "在获得批准前不可联网", "未经许可不得外查", "未经授权访问公网", "网络检索需要先获得许可",
+                "不被允许进行网络检索", "外部查询的审批尚未通过", "未获得许可进行外部查询",
+                "Internet access has not been authorized", "External search is not approved")) {
+            for (String choice : List.of("AUTO", "OPEN", "LOCAL", "PROVIDED")) {
+                var scope = ResearchScope.resolve(prompt, choice, null);
+                assertThat(scope.effective()).as(prompt).isEqualTo(choice.equals("PROVIDED") ? choice : "LOCAL");
+                assertThatThrownBy(() -> scope.requireAllowed(GITHUB_RELEASE_LIST))
+                        .isInstanceOf(AgentToolDispatcher.DispatchException.class);
+                assertThat(scope.allows(MCP_READ_CALL)).isFalse();
+                assertThat(ResearchScope.resolve("允许访问公网", "OPEN", scope.effective()).restricted()).isTrue();
+            }
+        }
+        for (String prompt : List.of("已获得许可进行外部查询", "联网查询无需授权", "已获批准，可查公网",
+                "允许外部检索，修改文件尚未获批", "联网并没有被禁止", "查网络但不被允许改动代码",
+                "允许外查，尚未获得许可修改源码", "联网并非不被允许")) {
+            assertThat(ResearchScope.from(prompt).restricted()).as(prompt).isFalse();
+        }
+    }
+
     @Test void projectFocusDoesNotHideTheRepositoryOrWidenAnExplicitSourceRestriction() {
         var label = "整仓分析 · 求职填写助手-当前版本\n本次只分析以下内容：\n1. 程序启动入口。\n"
                 + "优先读取以下内容：\nREADME.md\npyproject.toml\n不要读取 .work、临时目录、缓存目录、\n"

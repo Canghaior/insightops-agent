@@ -162,7 +162,7 @@ public class JdbcAgentOrchestrationStore implements AgentOrchestrationStore {
                             status = :status,
                             exhaustion_reason = :exhaustionReason,
                             updated_at = :updatedAt
-                        where run_id = :runId
+                        where run_id = :runId and status <> 'CLOSED'
                         """)
                 .param("usedNodes", budget.usedNodes())
                 .param("usedToolAttempts", budget.usedToolAttempts())
@@ -180,7 +180,7 @@ public class JdbcAgentOrchestrationStore implements AgentOrchestrationStore {
         jdbcClient.sql("""
                         update agent_plan
                         set status = :status, finished_at = :finishedAt
-                        where id = :id
+                        where id = :id and status <> 'SUPERSEDED'
                         """)
                 .param("status", status)
                 .param("finishedAt", timestamp(finishedAt))

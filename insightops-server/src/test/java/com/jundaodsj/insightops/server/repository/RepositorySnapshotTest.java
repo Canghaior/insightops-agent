@@ -16,6 +16,20 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class RepositorySnapshotTest {
     private final ObjectMapper json = new ObjectMapper();
 
+    @Test void planningPreviewDescribesOnlyDisplayedLinesAndKeepsTheRealCursor() throws IOException {
+        var repo = read(List.of(file("a.java", ("x".repeat(96) + "\n").repeat(130))));
+        var read = repo.readFile("a.java", 11, 110);
+        Map<String, Object> observation = Map.of("result", Map.of("files", List.of(read)));
+        var preview = json.valueToTree(RepositoryAnalysisTools.forModel(observation, true)).at("/result/files/0");
+        var full = json.valueToTree(RepositoryAnalysisTools.forModel(observation, false)).at("/result/files/0");
+        int last = 10 + (int) preview.path("numberedLines").asText().lines().count();
+        assertThat(last).isBetween(11, 109);
+        assertThat(preview.path("previewThrough").asInt()).isEqualTo(last);
+        assertThat(preview.path("nextLine").asInt()).isEqualTo(111);
+        assertThat(full.path("numberedLines").asText().lines().count()).isEqualTo(100);
+        assertThat(full.has("previewThrough")).isFalse();
+    }
+
     @Test
     void indexesTheAggregatorAndFindsTheCallAcrossModules() throws IOException {
         String orderCode = "orders/src/main/java/OrderService.java";

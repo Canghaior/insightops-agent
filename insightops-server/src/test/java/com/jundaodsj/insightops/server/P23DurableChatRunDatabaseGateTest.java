@@ -426,6 +426,9 @@ class P23DurableChatRunDatabaseGateTest {
 
         DurableChatRunStore.WorkLease first = tx(() -> store.claim(
                 "server-a", 1, 3, Duration.ofSeconds(120), started).getFirst());
+        var plans = new com.jundaodsj.insightops.infrastructure.persistence.JdbcAgentOrchestrationStore(jdbc);
+        var plan = plans.startRun(runId, new com.jundaodsj.insightops.agent.application.AgentOrchestrationStore.RunLimits(
+                8, 1, 8, 500, java.math.BigDecimal.ONE), started);
         DurableChatRunStore.WorkLease timedOut = tx(() -> store.claimTimedOut(
                 "timeout-sweeper", 1, Duration.ofSeconds(90),
                 Duration.ofSeconds(30), started.plusSeconds(91)).getFirst());
@@ -439,6 +442,13 @@ class P23DurableChatRunDatabaseGateTest {
                 runId, timedOut.leaseToken(), "FAILED", "TIMED_OUT",
                 "", "{\"type\":\"error\"}", started.plusSeconds(92)))).isTrue();
         assertThat(store.findOwned(ACTOR, runId).orElseThrow().status()).isEqualTo("FAILED");
+        plans.updateBudget(runId, new com.jundaodsj.insightops.agent.application.AgentOrchestrationStore.BudgetSnapshot(
+                1, 1, 30, java.math.BigDecimal.ZERO, "ACTIVE", null), started.plusSeconds(93));
+        plans.finishPlan(plan.planId(), "FAILED", started.plusSeconds(93));
+        assertThat(jdbc.sql("select status from agent_run_budget where run_id = :id")
+                .param("id", runId).query(String.class).single()).isEqualTo("CLOSED");
+        assertThat(jdbc.sql("select status from agent_plan where id = :id")
+                .param("id", plan.planId()).query(String.class).single()).isEqualTo("SUPERSEDED");
     }
 
     private static <T> T tx(Supplier<T> action) {

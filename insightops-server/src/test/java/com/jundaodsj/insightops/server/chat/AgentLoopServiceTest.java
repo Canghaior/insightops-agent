@@ -210,6 +210,18 @@ class AgentLoopServiceTest {
     }
 
     @Test
+    void stopAfterRepeatedPolicyDenialsEvenWhenArgumentsChangeButResetOnProgress() {
+        var tracker = new AgentLoopService.DuplicateRounds();
+        var denied = List.of("SCOPE_PROVIDED_ONLY");
+        assertThat(tracker.reached(1, denied)).isFalse();
+        assertThat(tracker.reached(2, denied)).isFalse();
+        assertThat(tracker.reached(3, java.util.Arrays.asList("SCOPE_NETWORK_FORBIDDEN", null))).isFalse();
+        assertThat(tracker.reached(4, denied)).isFalse();
+        assertThat(tracker.reached(5, List.of("MCP_TOOL_NOT_ALLOWED", "BRANCH_CONDITION_NOT_MATCHED"))).isFalse();
+        assertThat(tracker.reached(6, List.of("SCOPE_NETWORK_FORBIDDEN", "DUPLICATE_TOOL_CALL"))).isTrue();
+    }
+
+    @Test
     void limitsOnlyConsecutiveRoundsWithoutAnyNewDispatch() {
         var tracker = new AgentLoopService.DuplicateRounds();
         String duplicate = "DUPLICATE_TOOL_CALL";

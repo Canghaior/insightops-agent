@@ -5,6 +5,26 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class UpgradeEvidenceScopeTest {
+    @Test void distinguishesNamedRetestInstructionsAndLimitsOfPriorEvidence() {
+        var scope = UpgradeEvidenceScope.parse("""
+                仅依据以下材料评估从 9.3 升级至 9.4。
+                [D7] 9.4 本轮业务测试中对账失败，退款失败，发货通过。
+                [D8] 旧版回归全部通过。
+                """);
+        String advice = """
+                [D7] 先复现对账失败，定位原因并修复。
+                [D7] 复测原对账失败项，并对关联对账流程做回归测试。
+                [D7] 先复现退款失败，定位原因并修复。
+                [D7] 复测原退款失败项，并对关联退款流程做回归测试。
+                """;
+        assertThat(scope.followUp(advice)).isEmpty();
+        assertThat(scope.followUp(advice.replace("原退款失败项", "原发货失败项"))).contains("待执行");
+        assertThat(scope.review("[D8] 旧版回归全部通过，未说明具体版本，不证明 9.4 业务测试通过。")).isEmpty();
+        assertThat(scope.review("[D8] 修复后重新执行旧版回归，确认全部通过。")).isEmpty();
+        assertThat(scope.review("[D7] 已修复后重新执行业务测试，确认全部通过。")).isNotEmpty();
+        assertThat(scope.review("[D7] 业务测试全部通过，不证明后续版本兼容。")).isNotEmpty();
+    }
+
     @Test void namedOriginalFailuresRemainSeparateFromPriorVersionAndResearchActions() {
         var scope = UpgradeEvidenceScope.parse("""
                 仅依据以下材料评估从 9.3 升级至 9.4。

@@ -13,6 +13,11 @@
     <artifactId>insightops-server</artifactId>
     <name>InsightOps Server</name>
 
+    <properties>
+        <!-- Rebuild the thin JAR even when only a nested dependency changed. -->
+        <maven.jar.forceCreation>true</maven.jar.forceCreation>
+    </properties>
+
     <dependencies>
         <dependency>
             <groupId>com.jundaodsj.insightops</groupId>

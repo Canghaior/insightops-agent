@@ -1,5 +1,11 @@
 package com.jundaodsj.insightops.infrastructure.knowledge;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.jundaodsj.insightops.knowledge.application.DocumentCollectionException;
+import java.net.InetAddress;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.verifyNoInteractions;
+
 import com.jundaodsj.insightops.knowledge.application.KnowledgeStore;
 import com.jundaodsj.insightops.knowledge.application.OfficialDocumentGateway;
 import org.junit.jupiter.api.Test;
@@ -23,6 +29,23 @@ import static org.mockito.Mockito.when;
 
 class OfficialUpdateGatewayTest {
 
+    private static OfficialDocumentHttpGateway fixture(HttpClient http) {
+        return new OfficialDocumentHttpGateway(http, new KnowledgeDocumentChunker(), new ObjectMapper(),
+                null, "", host -> new InetAddress[]{InetAddress.getByName("192.0.2.1")});
+    }
+
+    @Test
+    void rejectsMixedAddressAnswersBeforeSending() {
+        var http = mock(HttpClient.class);
+        var gateway = new OfficialDocumentHttpGateway(http, new KnowledgeDocumentChunker(), new ObjectMapper(),
+                null, "", host -> new InetAddress[]{InetAddress.getByName("192.0.2.1"), InetAddress.getLoopbackAddress()});
+        String url = "https://api.github.com/repos/example/repo/milestones";
+        var task = source("OFFICIAL_ROADMAP", "api.github.com", "/repos/example/repo/milestones", url, url);
+        assertThatThrownBy(() -> gateway.collect(task, options(), ignored -> { }))
+                .isInstanceOf(DocumentCollectionException.class).hasMessageContaining("non-public");
+        verifyNoInteractions(http);
+    }
+
     @Test
     @SuppressWarnings("unchecked")
     void collectsRssEntriesWithinRegisteredBoundary() throws Exception {
@@ -34,7 +57,7 @@ class OfficialUpdateGatewayTest {
                 </item></channel></rss>
                 """, Map.of("etag", List.of("\"feed-v1\"")));
         when(http.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class))).thenReturn(feed);
-        var gateway = new OfficialDocumentHttpGateway(http, new KnowledgeDocumentChunker());
+        var gateway = fixture(http);
 
         var pages = gateway.collect(source("OFFICIAL_BLOG_RSS", "spring.io", "/blog/",
                 "https://spring.io/blog.atom", "https://spring.io/blog.atom"), options(), ignored -> { });
@@ -54,7 +77,7 @@ class OfficialUpdateGatewayTest {
                   "html_url":"https://github.com/openai/openai-java/milestone/2"}]
                 """, Map.of());
         when(http.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class))).thenReturn(response);
-        var gateway = new OfficialDocumentHttpGateway(http, new KnowledgeDocumentChunker());
+        var gateway = fixture(http);
 
         var pages = gateway.collect(source("OFFICIAL_ROADMAP", "api.github.com",
                 "/repos/openai/openai-java/milestones/",
@@ -76,7 +99,7 @@ class OfficialUpdateGatewayTest {
                   "html_url":"https://github.com/attacker/other/milestone/2"}]
                 """, Map.of());
         when(http.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class))).thenReturn(response);
-        var gateway = new OfficialDocumentHttpGateway(http, new KnowledgeDocumentChunker());
+        var gateway = fixture(http);
 
         var pages = gateway.collect(source("OFFICIAL_ROADMAP", "api.github.com",
                 "/repos/openai/openai-java/milestones",

@@ -10,6 +10,18 @@ permissions:
   packages: write
 
 jobs:
+  desktop:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r scripts/remote_executor/requirements.txt
+      - run: python -X utf8 -m unittest discover -s scripts/tests
+
   backend:
     runs-on: ubuntu-latest
     services:
@@ -72,7 +84,7 @@ jobs:
 
   images:
     name: Build ${{ matrix.name }} image
-    needs: [backend, frontend]
+    needs: [backend, frontend, desktop]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false

@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from remote_executor import build, cloud, proposal, runner, trial
+from remote_executor import build, cloud, monitor, proposal, runner, trial
 
 
 def task():
@@ -42,6 +42,21 @@ class ExecutorTest(unittest.TestCase):
         for url in ("http://remote.com", "https://u:p@host", "https://host/path", "file:///tmp"):
             with self.assertRaises(ValueError):
                 cloud.Cloud(url)
+
+    def test_monitor_debounces_and_recovers(self):
+        alarm = monitor.Alarm()
+        sequence = [alarm.update(dict(issues=["error"] if x else [])) for x in (1, 0, 1, 1, 1, 0, 0)]
+        self.assertEqual(["FAILED", "OK", "FAILED", "ALERT", "FAILED", "RECOVERED", "OK"], sequence)
+
+    def test_monitor_checks_anonymous_access_and_model_configuration(self):
+        with patch.object(monitor, "Cloud") as client:
+            response = MagicMock(status_code=200)
+            response.raw.read.side_effect = [b'<div id="app">', b'{"data":{"status":"OFF","model":{}}}', b"{}"]
+            client.return_value.http.get.return_value.__enter__.return_value = response
+            result = monitor.probe("https://example.invalid")
+            self.assertEqual(["模型配置异常", "/api/v1/auth/me HTTP 200"], result["issues"])
+            client.return_value.login.assert_not_called()
+            client.return_value.close.assert_called_once()
 
     def test_regression_requires_extra_failure_without_original_failures(self):
         old = ["a", "old"]

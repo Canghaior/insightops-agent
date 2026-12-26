@@ -1,6 +1,7 @@
 """Tk desktop for a signed-in operator. All network and build work runs off the UI thread."""
 import json
 import os
+import uuid
 from pathlib import Path
 from queue import Empty, Queue
 from threading import Thread
@@ -9,7 +10,7 @@ from tkinter import filedialog, messagebox, ttk
 from tkinter.scrolledtext import ScrolledText
 
 from . import runner
-from .build import head
+from .build import Builder, head, snapshot
 from .cloud import Cloud, eligible, uid, digest
 from .device import Device
 
@@ -99,14 +100,55 @@ class Desktop:
         ttk.Label(self.page, text=title, font=("Microsoft YaHei UI", 16, "bold")).pack(anchor="w", pady=(0, 8))
 
     def form(self):
+        self.status.set("请使用工作台账号连接，或选择免登录本机测试")
         self.heading("连接工作台")
         self.site = self.entry("站点", "https://insightops.canghaior.com")
         self.user = self.entry("用户名", "alpha-owner")
         self.password = self.entry("密码", secret=True)
         self.mfa = self.entry("动态码（可选）", secret=True)
         self.name = self.entry("设备名", "我的电脑")
-        self.button(self.line(), "登录并连接", self.connect)
+        actions = self.line()
+        self.button(actions, "登录并连接", self.connect)
+        self.button(actions, "免登录 · 本机测试", self.local_form)
         ttk.Label(self.page, text="仅连接你信任的站点。密码不会保存到磁盘。").pack(anchor="w", pady=12)
+
+    def local_form(self):
+        self.password.set("")
+        self.mfa.set("")
+        self.heading("免登录   /   本机测试")
+        self.status.set("本机模式 · 不连接工作台，不调用模型")
+        self.repo = self.entry("Git 仓库", browse=True)
+        self.tool = ttk.Combobox(self.line("测试工具"), state="readonly", values=("pytest", "cmake", "maven"))
+        self.tool.pack(fill="x")
+        self.tool.current(0)
+        self.cache = self.entry("Maven 缓存", str(Path.home() / ".m2/repository"), browse=True)
+        ttk.Label(self.page, text="仅在断网 Docker 容器运行可信工程已提交的测试。结果保存在本机。").pack(anchor="w", pady=10)
+        actions = self.line()
+        self.button(actions, "运行测试", self.local_test)
+        self.button(actions, "返回登录", self.form)
+        self.text = ScrolledText(self.page, wrap="word", height=10)
+        self.text.pack(fill="both", expand=True, pady=12)
+        self.show("")
+
+    def local_test(self):
+        if not self.repo.get().strip():
+            self.status.set("请先选择 Git 仓库根目录")
+            return
+        repo = Path(self.repo.get()).resolve()
+        tool, cache = self.tool.get(), Path(self.cache.get())
+        def confirm(rev):
+            if not messagebox.askokcancel("确认测试", f"{repo}\n{rev}\n仅运行 {tool} 测试？"):
+                return
+            def check():
+                files, executable = snapshot(repo, rev)
+                folder = ROOT.parent / "local-checks" / uuid.uuid4().hex
+                folder.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                result = Builder(tool, cache).run(files, executable, folder)
+                (folder / "revision.txt").write_text(rev, encoding="ascii")
+                status = "测试通过" if result["passed"] else "测试未通过，请检查 build.log 和用例报告"
+                return f"{status}\n\n{runner.describe(result)}\n\n提交 {rev}\n记录 {folder}"
+            self.work(check, self.show, "正在本机运行测试…")
+        self.work(lambda: head(repo), confirm)
 
     def connect(self):
         site, name = self.site.get().strip(), self.name.get().strip()

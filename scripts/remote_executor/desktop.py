@@ -221,7 +221,11 @@ class Desktop:
         self.limit.current(0)
         self.limit.pack(side="left")
         self.regression = tk.BooleanVar()
+        self.fix = tk.BooleanVar()
+        ttk.Checkbutton(options, text="修复已有失败用例", variable=self.fix,
+                        command=lambda: self.regression.set(False) if self.fix.get() else None).pack(side="left", padx=6)
         ttk.Checkbutton(options, text="生成隔离回归用例，要求原版失败、候选通过",
+                        command=lambda: self.fix.set(False) if self.regression.get() else None,
                         variable=self.regression).pack(side="left", padx=12)
         ttk.Label(self.page, text="路径相对 Git 根目录，用 / 分隔目录，多个文件用分号分隔。").pack(anchor="w")
 
@@ -299,6 +303,7 @@ class Desktop:
             return
         limit = int(self.limit.get()) if edit or create else 1
         regression = bool((edit or create) and self.regression.get())
+        fix = bool((edit or create) and self.fix.get())
         folder = (ROOT.parent / "local-runs" if local else ROOT) / uid(task["id"])
         if (folder / "packet.json").exists():
             self.preview(folder)
@@ -309,6 +314,8 @@ class Desktop:
                        if edit or create else "只跑基线测试")
             if edit or create:
                 detail += f"\n最多调用 {limit} 次，独立回归用例{'开启' if regression else '关闭'}"
+                if fix:
+                    detail += "\n允许修复已有失败用例，测试文件保持只读。"
             if not messagebox.askokcancel("确认本机执行范围", detail):
                 return
             if (edit or create) and not proposal.configured_key(False):
@@ -320,12 +327,14 @@ class Desktop:
             def run():
                 if local:
                     runner.execute(session, task, repo, rev, tool, folder, edit, context, cache,
-                                   progress=self.notify, attempts=limit, regression=regression, create=create)
+                                   progress=self.notify, attempts=limit, regression=regression, create=create,
+                                   repair_failed=fix)
                     return folder
                 self.device.progress("CLAIM", task["id"])
                 try:
                     runner.execute(self.cloud, task, repo, rev, tool, folder, edit, context, cache,
-                                   progress=self.device.progress, attempts=limit, regression=regression, create=create)
+                                   progress=self.device.progress, attempts=limit, regression=regression, create=create,
+                                   repair_failed=fix)
                     self.device.progress("REVIEW")
                     return folder
                 except Exception:

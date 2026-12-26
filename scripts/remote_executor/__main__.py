@@ -62,6 +62,7 @@ def configure(cloud, args):
     args.watch = False
     args.create = []
     args.attempts, args.regression = 1, False
+    args.repair_failed = False
     args.out = Path.home() / ".insightops" / "remote-runs"
 
 
@@ -105,6 +106,7 @@ def cli(cloud, args):
                 print("将任务说明与下列源码交给 DeepSeek Pro。本次调用使用本机额度。")
                 print("允许试改", args.edit, "新建", args.create, "只读", args.context)
                 print("最多调用次数", args.attempts, "独立回归测试", args.regression)
+                print("修复已有失败用例", args.repair_failed)
             if input("确认任务、提交和范围后输入 RUN，其余输入跳过 > ") != "RUN":
                 continue
             folder = args.out.resolve() / version
@@ -112,7 +114,8 @@ def cli(cloud, args):
                 print("检测到已有执行记录，请检查目录并使用 submit 重发", folder)
                 continue
             execute(cloud, task, repo, rev, args.tool, folder, args.edit, args.context, args.maven_cache,
-                    attempts=args.attempts, regression=args.regression, create=args.create)
+                    attempts=args.attempts, regression=args.regression, create=args.create,
+                    repair_failed=args.repair_failed)
             preview(folder)
             if isinstance(cloud, LocalTask):
                 return
@@ -160,6 +163,8 @@ def main():
         local.add_argument("--" + flag, action="append", default=[])
     local.add_argument("--attempts", type=int, choices=(1, 2, 3), default=1)
     local.add_argument("--regression", action="store_true")
+    for cmd in (local, run):
+        cmd.add_argument("--repair-failed", action="store_true", help="授权修复已有失败的测试，不修改测试")
     args = p.parse_args()
     if args.action == "local":
         session = LocalTask(args.question)

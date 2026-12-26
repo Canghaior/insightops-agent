@@ -5,6 +5,7 @@ import re
 from . import proposal
 from .build import same_tests
 from .cloud import canonical
+from .diagnosis import analyze
 
 TARGETS = {
     "pytest": ("test_insightops_regression.py", "使用 pytest，函数名 test_insightops_regression。"),
@@ -37,8 +38,9 @@ def reproduced(base, red):
 
 
 def repair(task, files, executable, builder, folder, chosen, edit, first,
-           attempts, regression, guard):
-    feedback, trial_result, regression_code = None, None, None
+           attempts, regression, guard, initial=None):
+    feedback = dict(reason="修复已存在的失败用例，不得修改测试", diagnosis=initial) if initial else None
+    trial_result, regression_code = None, None
     summary = []
     red = None
     for n in range(1, attempts + 1):
@@ -52,10 +54,12 @@ def repair(task, files, executable, builder, folder, chosen, edit, first,
         (output / "trial.diff").write_bytes(patch)
         guard("TEST")
         problem = ""
+        failure = None
         trial_result = builder.run(candidate, executable, output / "candidate")
         if (not trial_result["passed"] or not same_tests(first, trial_result)
                 or trial_result["skipped"] > first["skipped"]):
             problem = "候选未通过原有测试、缺少原用例或增加跳过项"
+            failure = analyze(output / "candidate", trial_result, chosen)
         elif regression:
             if red is None:
                 source = (output / "regression.txt").read_bytes()
@@ -65,6 +69,7 @@ def repair(task, files, executable, builder, folder, chosen, edit, first,
                     red, regression_code = before, source
                 else:
                     problem = "新增测试未能在原版单独复现问题"
+                    failure = analyze(output / "regression-before", before, chosen)
             if red:
                 guard("TEST")
                 green = builder.run(add_test(candidate, builder.tool, edit, regression_code),
@@ -72,15 +77,20 @@ def repair(task, files, executable, builder, folder, chosen, edit, first,
                 if (not green["passed"] or not same_tests(red, green)
                         or green["skipped"] > red["skipped"]):
                     problem = "候选未能通过固定的新增测试"
+                    failure = analyze(output / "regression-after", green, chosen)
         metrics = json.loads((output / "model.json").read_bytes())
-        summary.append(dict(attempt=n, problem=problem, regression=regression,
+        summary.append(dict(attempt=n, problem=problem, regression=regression, diagnosis=failure,
                             requested=metrics["requested"], returned=metrics["returned"],
                             estimatedCny=metrics.get("estimatedCny")))
         (folder / "attempts.json").write_bytes(canonical(summary))
         if not problem:
             return trial_result, patch, ""
+        if failure["kind"] == "dependency":
+            return trial_result, b"", failure["hint"]
         # Include only previous proposed edits and aggregate numbers, never test output.
-        feedback = dict(reason=problem, failed=trial_result["failed"], exitCode=trial_result["exitCode"])
+        feedback = dict(reason=problem, diagnosis=failure)
+        if red and len(regression_code) <= 8000:
+            feedback["fixedRegression"] = regression_code.decode()
         if len(canonical(changes)) <= 12000:
             feedback["edits"] = changes
     return trial_result, b"", problem + "，已到达尝试上限。"

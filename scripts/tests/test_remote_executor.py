@@ -169,6 +169,16 @@ class ExecutorTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 proposal.apply_edits(files, list(files) + create, bad)
 
+    def test_diagnosis_never_copies_raw_log(self):
+        (self.root / "build.log").write_text(
+            "secret=do-not-disclose\nModuleNotFoundError in src/code.py:33\n", encoding="utf8")
+        result = dict(failed=1, exitCode=2, failures=[["x", "private_case"]])
+        hint = runner.diagnosis.analyze(self.root, result, {"src/code.py": "print(1)"})
+        self.assertEqual(hint["kind"], "import")
+        self.assertEqual(hint["locations"], [dict(file="src/code.py", line=33)])
+        self.assertNotIn("do-not-disclose", str(hint))
+        self.assertNotIn("private_case", str(hint))
+
     def test_no_zero_test_or_missing_test_success(self):
         before = build.reports(archive(b'<testsuite><testcase name="one"/><testcase name="two"/></testsuite>'))
         after = build.reports(archive(b'<testsuite><testcase name="one"><skipped/></testcase></testsuite>'))

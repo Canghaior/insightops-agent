@@ -8,7 +8,7 @@ import uuid
 
 import requests
 
-from . import proposal, trial
+from . import proposal, trial, diagnosis
 from .build import Builder, git, head, snapshot
 from .cloud import canonical, digest, uid
 
@@ -30,6 +30,8 @@ def save(folder, identity, task, rev, tool, first, second, reason, patch):
     details = []
     if first:
         details.append("基线 " + describe(first))
+        if (folder / "baseline/diagnosis.json").is_file():
+            details.append(json.loads((folder / "baseline/diagnosis.json").read_bytes())["hint"])
     if second:
         details.append("候选 " + describe(second))
     if reason:
@@ -39,6 +41,8 @@ def save(folder, identity, task, rev, tool, first, second, reason, patch):
         for row in attempts:
             details.append(f'第 {row["attempt"]} 次请求 {row["requested"]}，返回 {row["returned"]}，'
                            f'估算人民币 {row["estimatedCny"]}。{row["problem"]}')
+            if row.get("diagnosis"):
+                details.append(row["diagnosis"]["hint"])
         if patch and attempts[-1]["regression"]:
             details.append("独立回归用例已在原提交复现问题，在候选版本通过。用例保留在本机。")
     elif (folder / "model.json").is_file():
@@ -73,9 +77,11 @@ def save(folder, identity, task, rev, tool, first, second, reason, patch):
 
 
 def execute(cloud, task, repo, rev, tool, folder, edit=(), context=(), cache=None,
-            progress=lambda stage: None, attempts=1, regression=False, create=()):
+            progress=lambda stage: None, attempts=1, regression=False, create=(), repair_failed=False):
     if attempts not in (1, 2, 3) or ((attempts != 1 or regression) and not (edit or create)):
         raise ValueError("请指定试改范围，尝试次数限 1 到 3 次")
+    if repair_failed and regression:
+        raise ValueError("修复已有失败与生成回归用例请分开执行")
     check_task(cloud, task)
     files, executable = snapshot(repo, rev)
     cloud.check_baseline(task, tool, files)
@@ -95,8 +101,13 @@ def execute(cloud, task, repo, rev, tool, folder, edit=(), context=(), cache=Non
         builder = Builder(tool, cache)
         progress("BASELINE")
         first = builder.run(files, executable, folder / "baseline")
+        initial = None
         if not first["passed"]:
-            reason = "基线构建失败或没有可核实的实测用例，未试改。"
+            initial = diagnosis.analyze(folder / "baseline", first, chosen or {})
+        if initial and not (repair_failed and edit and first["executed"] > 0 and first["failed"] > 0
+                            and not first.get("invalidEvidence") and initial["kind"] not in ("dependency", "import")
+                            and first["exitCode"] in (1, 8) and not regression):
+            reason = "基线失败，未试改。" + initial["hint"]
         elif first["executed"] != len(set(map(tuple, first["cases"]))):
             reason = "基线有重复的用例标识，无法逐项核对，未试改。"
         elif edit:
@@ -106,7 +117,8 @@ def execute(cloud, task, repo, rev, tool, folder, edit=(), context=(), cache=Non
                     raise ValueError("仓库已更新")
                 progress(stage)
             second, patch, reason = trial.repair(
-                task, files, executable, builder, folder, chosen, edit, first, attempts, regression, guard)
+                task, files, executable, builder, folder, chosen, edit, first, attempts, regression, guard,
+                initial=initial)
     except (ValueError, RuntimeError, KeyError, IndexError, TypeError, OSError,
             subprocess.SubprocessError, requests.RequestException) as err:
         # Never forward raw exceptions, headers, local paths or build logs to the cloud.

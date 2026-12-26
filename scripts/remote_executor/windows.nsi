@@ -9,6 +9,7 @@ InstallDir "$LOCALAPPDATA\Programs\InsightOps Desktop"
 SetCompressor /SOLID lzma
 !define MUI_ABORTWARNING
 !insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\InsightOps.exe"
@@ -17,7 +18,8 @@ SetCompressor /SOLID lzma
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "SimpChinese"
 
-Section "Install"
+Section "InsightOps 桌面执行器"
+  SectionIn RO
   SetShellVarContext current
   SetOutPath "$INSTDIR"
   IfFileExists "$INSTDIR\InsightOps.exe" 0 install
@@ -36,6 +38,11 @@ Section "Install"
   WriteRegStr HKCU "${UNKEY}" "InstallLocation" "$INSTDIR"
 SectionEnd
 
+Section /o "登录 Windows 后启动到托盘"
+  SetShellVarContext current
+  CreateShortcut "$SMSTARTUP\InsightOps Desktop.lnk" "$INSTDIR\InsightOps.exe" "--tray"
+SectionEnd
+
 Section "Uninstall"
   SetShellVarContext current
   ClearErrors
@@ -48,6 +55,7 @@ Section "Uninstall"
   Delete "$INSTDIR\Uninstall-InsightOps.exe"
   Delete "$SMPROGRAMS\InsightOps Desktop.lnk"
   Delete "$DESKTOP\InsightOps Desktop.lnk"
+  Delete "$SMSTARTUP\InsightOps Desktop.lnk"
   DeleteRegKey HKCU "${UNKEY}"
   RMDir "$INSTDIR"
 SectionEnd

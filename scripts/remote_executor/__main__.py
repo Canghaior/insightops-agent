@@ -14,6 +14,7 @@ import requests
 from .build import DOCKER, frontend, head, IMAGES, snapshot
 from .cloud import Cloud, eligible, uid
 from .local import LocalTask
+from . import checkpoint, history
 from .runner import create_branch, execute, publish
 
 
@@ -167,7 +168,27 @@ def main():
         cmd.add_argument("--repair-failed", action="store_true", help="授权修复已有失败的测试，不修改测试")
     prepare = commands.add_parser("prepare-frontend", help="准备公共 npm 依赖，不执行安装脚本")
     prepare.add_argument("--repo", required=True, type=Path)
+    resume = commands.add_parser("resume", help="核对身份、任务和授权路径后从断点继续")
+    resume.add_argument("folder", type=Path)
     args = p.parse_args()
+    if args.action == "resume":
+        folder = args.folder.resolve(strict=True)
+        cloud = None
+        try:
+            if checkpoint.read(folder / "job.json")["identity"] != {"origin": "local"}:
+                cloud = Cloud(args.site)
+                print("登录", cloud.origin)
+                cloud.login(args.user or input("工作台用户名 > "), getpass.getpass("工作台密码 > "),
+                            getpass.getpass("MFA 验证码，未开启请回车 > ") or None)
+            loaded = history.load(folder, cloud)
+            print(display(history.describe(folder, *loaded[1:])))
+            if input("输入 RESUME 确认续跑 > ") == "RESUME":
+                history.resume(folder, loaded, print)
+                preview(folder)
+        finally:
+            if cloud:
+                cloud.close()
+        return
     if args.action == "prepare-frontend":
         print(frontend.prepare(snapshot(args.repo, head(args.repo))[0], DOCKER))
         return

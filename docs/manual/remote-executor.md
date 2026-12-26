@@ -1,6 +1,40 @@
 # 在电脑上执行云端的单项任务
 
-云端保存任务和结果，桌面程序主动连接 HTTPS 工作台。电脑不监听端口，云端无法选择电脑上的路径、命令或 Docker 镜像。一个操作员在一台电脑上领取并复核任务。电脑关机时不会执行新任务。
+## Windows 桌面版
+
+运行 `InsightOps-Setup.exe` 安装到当前用户目录，或直接运行便携版 `InsightOps.exe`。客户端自带 Python 和图形界面。执行工程需要另外安装 Git、Docker Desktop 和下文的工具链。安装时可选登录 Windows 后启动到托盘，默认关闭。程序没有代码签名。卸载前请从托盘退出，卸载保留用户目录内的运行记录和项目分支。
+
+### 不登录工作台也可以试改
+
+1. 选择「免登录 · Agent 编程」，填写需求、Git 仓库根目录和工具链。例如为购物车运费增加 60 元上限。
+2. 可改文件填 `shop/cart.py;service/orders.py`，新建文件填 `shop/rates.py`，只读文件填 `tests/test_shop.py`。路径基于当前提交。只允许明确的文件名，新文件必须全部生成。不得改已有测试，不会自动推送。
+3. 如需修复已经失败的业务用例，勾选「修复已有失败用例」，并指定只读测试。该模式和「生成隔离回归用例」二选一。没有实际测试的构建异常、依赖缺失和授权冲突会停止。诊断以错误类别、授权源码中的位置、已选用例名和失败计数反馈给模型，不上传完整构建日志。
+4. 确认提交与授权后开始。免登录试改仍会访问 DeepSeek Pro 并计费。EXE 优先使用 DEEPSEEK_API_KEY 环境变量，也可以选择自己信任的 InsightOps 安装目录里的 .env 或在弹窗临时输入密钥。不会将密钥打入安装包。仅运行本机测试时无需密钥。
+5. 复核补丁和用例后，可点「创建本机分支」。程序写入 `insightops/<任务版本>`，不会切换当前工作目录。历史记录默认位于 `~/.insightops/local-runs`。记录包含私有源代码片段、模型结果及构建日志，仅在可信设备上保存。
+
+### 托盘、暂停和恢复
+
+点「收至托盘」后，执行中的任务和已开启的监控会继续。双击托盘图标恢复窗口。站点监控只在明确选择后启动，输入 HTTPS 根地址或本机回环地址。每分钟检查一次，连续两次失败后发出本机提醒，恢复时再提醒一次。托盘不会自动领取未经确认的云端任务。关机时任务不运行。
+
+「暂停任务」会在下一个安全步骤暂停，不会中途终止已经发出的模型请求或正在运行的容器。打开「任务历史与续跑」查看本机 Agent 记录，连接工作台后显示该账号工作区的工程记录。选中未完成任务并核对授权后继续。提交、镜像或任务内容不符时停止。复用已落盘的模型回复和完整测试证据，未完成的构建重新执行。若请求已发出而回复尚未落盘，手动确认重发可能重复计费。云端会话过期需要重新登录，设备失联后最长等待 90 秒再重新领取。
+
+### 前端项目
+
+支持以 Git 根目录为项目根的 npm 单项目。使用 `docker pull node:24-bookworm-slim` 准备运行环境。选择 `frontend`，点击「准备前端依赖」。有依赖的项目需提交 package-lock.json v2/v3，当前仅支持带 SHA512 的公共 registry.npmjs.org 包，下载时禁用安装脚本。安装依赖需要联网，真正运行测试时断网。锁文件或依赖声明变更后重新准备。无依赖的项目可直接使用 Node 内置测试。未支持 pnpm、Yarn、私有依赖、npm workspaces 或自定义安装钩子。
+
+安装了 Vitest 时使用 Vitest，否则用 node --test。存在根目录 index.html 和 Vite 时，在用例成功后再执行 Vite 构建。支持 Vue 单文件组件、React JSX/TSX 和 JS/TS 源码。不包含浏览器端交互验收。
+
+### 命令行示例
+
+```powershell
+python -X utf8 -m scripts.remote_executor prepare-frontend --repo D:\Projects\shop-ui
+python -X utf8 -m scripts.remote_executor local --repo D:\Projects\shop --tool pytest --question "运费最高 60 元，抽取费率函数" --edit shop/cart.py --create shop/rates.py --context tests/test_shop.py --attempts 2 --regression
+python -X utf8 -m scripts.remote_executor resume <运行目录>
+```
+
+Windows 构建使用 Python 3.12、PyInstaller 6、NSIS 3 和 requirements.txt。运行 `scripts/remote_executor/package.ps1 -Output <输出目录> -Python <python.exe> -MakeNsis <makensis.exe>`。生成便携版、安装包和 SHA256SUMS。
+
+云端保存任务和结果，桌面程序主动连接 HTTPS 工作台。电脑不监听端口，云端无法选择电脑上的路径、命令或 Docker 镜像。图形客户端通过设备租约避免重复领取。电脑关机时不会执行新任务。
 
 ## 无需工作台账号
 
@@ -40,7 +74,7 @@ docker pull maven:3.9.11-eclipse-temurin-21
 ```
 
 - pytest、CMake 和 CTest 共用本机预装镜像。需要额外依赖时，在本机制作包含这些依赖的工具链镜像。Java 使用 Maven 离线模式，缓存必须为独立依赖目录，不能包含 settings.xml、认证信息或个人配置。Maven 校验报告中的基线版本、POM 和随基线冻结的源码。
-- 试改读取进程环境中的 DEEPSEEK_API_KEY，缺少时读取本套 InsightOps 安装目录的 .env，仍缺少则在终端隐式输入。模型为 deepseek-v4-pro，调用发生在桌面端，使用本机配置的额度，不计入云端工作区自动限额。只发送任务字段和所选文件，最多 12 份、合计 64 KB。试改仅支持替换已有源码的唯一文本片段。不会将仓库整体上传。
+- 试改读取进程环境中的 DEEPSEEK_API_KEY，缺少时读取本套 InsightOps 安装目录的 .env，仍缺少则在终端隐式输入。模型为 deepseek-v4-pro，调用发生在桌面端，使用本机配置的额度，不计入云端工作区自动限额。只发送任务字段和所选文件，最多 12 份、合计 64 KB。试改使用唯一文本片段替换已有源码，新建文件按完整内容生成。不会将仓库整体上传。
 - 仅选择可信仓库。容器使用断网、非 root、只读源码、临时构建区和固定命令，最长 300 秒，2 核、2 GB。每轮冻结镜像 ID。请勿把包含凭据、私有配置或未经授权材料的工程交给执行器。测试报告由项目代码生成，执行器不会替维护者判断业务通过。
 - 本地记录在用户主目录下的 `.insightops/remote-runs/<任务版本 UUID>`。目录含任务、测试日志、JUnit 归档、模型用量、补丁、待回传记录和回执。不要公开分享整个目录。云端只接收结果字段和通过检查后授权发送的补丁，失败的试改留在本地。
 

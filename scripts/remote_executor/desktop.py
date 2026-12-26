@@ -4,12 +4,12 @@ import os
 import uuid
 from pathlib import Path
 from queue import Empty, Queue
-from threading import Thread
+from threading import Event, Thread
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 from tkinter.scrolledtext import ScrolledText
 
-from . import runner, proposal
+from . import runner, proposal, history, monitor, tray, checkpoint
 from .local import LocalTask
 from .build import Builder, DOCKER, IMAGES, frontend, head, snapshot
 from .cloud import Cloud, eligible, uid, digest
@@ -32,9 +32,20 @@ class Desktop:
         root.minsize(760, 610)
         root.protocol("WM_DELETE_WINDOW", self.close)
         self.events = Queue()
+        self.pause = Event()
+        self.icon = self.watching = None
+        self.hidden = False
+        self.running_job = False
+        self.monitor_text = tk.StringVar(value="未监控")
         self.busy = False
         self.cloud = self.device = self.folder = self.task = self.preview_hash = None
         self.status = tk.StringVar(value="请使用工作台账号连接")
+        bar = ttk.Frame(root, padding=(14, 8))
+        bar.pack(fill="x")
+        for name, fn in (("任务历史与续跑", self.history_window), ("暂停任务", self.request_pause),
+                         ("站点监控", self.watch), ("收至托盘", self.background)):
+            ttk.Button(bar, text=name, command=fn).pack(side="left", padx=3)
+        ttk.Label(bar, textvariable=self.monitor_text).pack(side="right")
         self.page = ttk.Frame(root, padding=18)
         self.page.pack(fill="both", expand=True)
         ttk.Label(root, textvariable=self.status, padding=(18, 10), foreground="#095f74").pack(fill="x")
@@ -43,6 +54,159 @@ class Desktop:
 
     def notify(self, text):
         self.events.put((self.status.set, LABEL.get(text, text)))
+
+    def request_pause(self):
+        if self.running_job:
+            self.pause.set()
+            self.status.set("本步骤结束后暂停，请勿关闭程序")
+        else:
+            self.status.set("当前没有可暂停的 Agent 任务")
+
+    def restore(self):
+        self.hidden = False
+        self.root.deiconify()
+        self.root.lift()
+
+    def background(self):
+        def ready():
+            self.hidden = True
+            self.root.withdraw()
+        if self.icon and self.icon.visible:
+            ready()
+            return
+        try:
+            self.icon = tray.start(self.events, self.restore, self.request_pause, self.close)
+            self.icon.on_ready = ready
+        except (ImportError, OSError):
+            self.status.set("托盘组件不可用，请安装 pystray 和 Pillow 或使用 Windows 安装包")
+            self.restore()
+
+    def announce(self, text):
+        if self.hidden and self.icon and self.icon.visible:
+            try:
+                self.icon.notify(text, "InsightOps")
+            except Exception:
+                self.restore()
+
+    def watch(self):
+        if self.watching:
+            self.watching.set()
+            self.watching = None
+            self.monitor_text.set("已停止监控")
+            return
+        site = simpledialog.askstring("匿名站点监控", "每分钟匿名检查一次。再次点击停止。\n请输入站点根地址",
+                                      initialvalue=self.cloud.origin if self.cloud else "http://127.0.0.1:18080")
+        if not site:
+            return
+        try:
+            Cloud(site).close()
+        except ValueError as exc:
+            self.status.set(str(exc))
+            return
+        self.watching = stop = Event()
+        self.monitor_text.set("检查中…")
+        def receive(pair):
+            if self.watching is not stop:
+                return
+            state, sample = pair
+            self.monitor_text.set({"OK":"站点正常", "FAILED":"检查异常", "ALERT":"连续异常", "RECOVERED":"已恢复"}[state])
+            if state in ("ALERT", "RECOVERED"):
+                self.root.bell()
+                self.announce(self.monitor_text.get())
+            if sample["issues"]:
+                self.status.set(" · ".join(sample["issues"]))
+        def check():
+            alarm = monitor.Alarm()
+            while not stop.is_set():
+                sample = monitor.probe(site)
+                self.events.put((receive, (alarm.update(sample), sample)))
+                stop.wait(60)
+        Thread(target=check, daemon=True).start()
+
+    def history_window(self):
+        local = self.cloud is None
+        root = ROOT.parent / "local-runs" if local else ROOT
+        popup = tk.Toplevel(self.root)
+        popup.title("本机 Agent 记录" if local else "当前工作区 · 本机执行记录")
+        popup.geometry("780x390")
+        tree = ttk.Treeview(popup, columns=("at", "state", "name"), show="headings", selectmode="browse")
+        for column, label, width in (("at","更新时间",155),("state","进度",150),("name","任务",440)):
+            tree.heading(column, text=label)
+            tree.column(column, width=width)
+        tree.pack(fill="both", expand=True, padx=12, pady=10)
+        identity = {"origin":"local"} if local else self.cloud.identity()
+        rows = {}
+        def refresh():
+            tree.delete(*tree.get_children())
+            rows.clear()
+            for at, phase, title, folder in history.records(root, identity):
+                rows[tree.insert("", "end", values=(at, phase, title))] = folder
+        def select():
+            if local != (self.cloud is None):
+                popup.destroy()
+                return
+            if self.busy or not tree.selection() or (self.device and self.device.version):
+                self.status.set("请选择任务，当前执行结束并释放后才能切换")
+                return
+            folder = rows[tree.selection()[0]]
+            popup.destroy()
+            if local:
+                self.agent_form()
+            if (folder / "packet.json").exists():
+                if (folder / "job.json").is_file():
+                    self.repo.set(checkpoint.read(folder / "job.json")["repo"])
+                self.preview(folder)
+            else:
+                self.continue_task(folder)
+        actions = ttk.Frame(popup, padding=8)
+        actions.pack(fill="x")
+        ttk.Button(actions, text="刷新", command=refresh).pack(side="left")
+        ttk.Button(actions, text="打开结果 / 继续未完成任务", command=select).pack(side="right")
+        tree.bind("<Double-1>", lambda _: select())
+        refresh()
+
+    def continue_task(self, folder):
+        try:
+            loaded = history.load(folder, self.cloud)
+            _, job, task = loaded
+            if not messagebox.askokcancel("核对原授权后续跑", history.describe(folder, job, task)):
+                return
+            if (job["edit"] or job["create"]) and not self.authorize_model(allow_empty=True):
+                return
+            if job.get("cache"):
+                self.cache.set(job["cache"])
+            self.repo.set(job["repo"])
+            self.tool.set(job["tool"])
+            self.edit.set(";".join(job["edit"]))
+            self.context.set(";".join(job["context"]))
+            self.create.set(";".join(job["create"]))
+            self.fix.set(job["repair_failed"])
+            self.limit.set(str(job["attempts"]))
+            self.regression.set(job["regression"])
+            if not self.cloud:
+                self.question.set(task["fields"]["question"])
+        except (KeyError, ValueError, OSError, TypeError):
+            self.status.set("断点信息损坏或工作区、模型不符，无法继续")
+            return
+        def run():
+            if self.device:
+                self.device.progress("CLAIM", task["id"])
+            try:
+                history.resume(folder, loaded, self.device.progress if self.device else self.notify, self.pause)
+                if self.device:
+                    self.device.progress("REVIEW")
+                return folder
+            except Exception:
+                if self.device:
+                    self.device.progress("RELEASE")
+                raise
+        self.run_job(run)
+
+    def run_job(self, fn):
+        self.folder = None
+        self.pause.clear()
+        self.running_job = True
+        self.work(fn, self.preview, "正在执行工程任务…")
 
     def poll(self):
         try:
@@ -60,10 +224,14 @@ class Desktop:
         self.status.set(text)
         def finish(pair):
             self.busy = False
+            if self.running_job:
+                self.running_job = False
+                self.announce(pair[1] or "任务已结束，请打开窗口复核结果")
             value, err = pair
             if err:
                 self.status.set(err)
-                messagebox.showerror("操作未完成", err)
+                if not self.hidden and not err.startswith("已在安全步骤暂停"):
+                    messagebox.showerror("操作未完成", err)
             else:
                 self.status.set("已完成")
                 done(value)
@@ -71,7 +239,7 @@ class Desktop:
             try:
                 value = job()
             except Exception as exc:
-                err = str(exc) if type(exc) in (ValueError, RuntimeError) else type(exc).__name__
+                err = str(exc) if type(exc) in (ValueError, RuntimeError, checkpoint.Paused) else type(exc).__name__
                 self.events.put((finish, (None, err[:260])))
             else:
                 self.events.put((finish, (value, "")))
@@ -130,6 +298,33 @@ class Desktop:
         self.text = ScrolledText(self.page, wrap="word", height=9, padx=10, pady=8)
         self.text.pack(fill="both", expand=True, pady=8)
         self.show("仅在隔离副本中改动。可以同时指定多个模块的可改路径和新文件路径。")
+
+    def authorize_model(self, allow_empty=False):
+        if proposal.configured_key(False):
+            return True
+        choice = messagebox.askyesnocancel("DeepSeek Pro",
+            "从自己信任的 InsightOps 安装目录中选择 .env 读取 DEEPSEEK_API_KEY？\n"
+            "选择“否”手动输入。密钥只留在本次进程内，不会写入任务记录。")
+        if choice is None:
+            return False
+        if choice:
+            filename = filedialog.askopenfilename(title="选择自己的 InsightOps 配置", filetypes=[("配置", ".env"), ("所有文件", "*")])
+            if not filename:
+                return False
+            try:
+                key = proposal.read_key(Path(filename))
+            except (ValueError, OSError):
+                key = ""
+            if not key:
+                self.status.set("配置文件没有可用的 DEEPSEEK_API_KEY")
+                return False
+        else:
+            tip = "输入 API Key，退出后清除" + ("。留空仅复用已有结果" if allow_empty else "")
+            key = simpledialog.askstring("DeepSeek Pro", tip, show="*")
+        if key is None:
+            return False
+        proposal.session_key = key.strip()
+        return bool(proposal.session_key or allow_empty)
 
     def local_form(self):
         self.password.set("")
@@ -332,29 +527,26 @@ class Desktop:
                     detail += "\n允许修复已有失败用例，测试文件保持只读。"
             if not messagebox.askokcancel("确认本机执行范围", detail):
                 return
-            if (edit or create) and not proposal.configured_key(False):
-                key = simpledialog.askstring("DeepSeek Pro", "输入本次会话的 API Key，退出后清除", show="*")
-                if not key:
-                    return
-                proposal.session_key = key.strip()
+            if (edit or create) and not self.authorize_model():
+                return
             self.folder = None
             def run():
                 if local:
                     runner.execute(session, task, repo, rev, tool, folder, edit, context, cache,
                                    progress=self.notify, attempts=limit, regression=regression, create=create,
-                                   repair_failed=fix)
+                                   repair_failed=fix, pause=self.pause)
                     return folder
                 self.device.progress("CLAIM", task["id"])
                 try:
                     runner.execute(self.cloud, task, repo, rev, tool, folder, edit, context, cache,
                                    progress=self.device.progress, attempts=limit, regression=regression, create=create,
-                                   repair_failed=fix)
+                                   repair_failed=fix, pause=self.pause)
                     self.device.progress("REVIEW")
                     return folder
                 except Exception:
                     self.device.progress("RELEASE")
                     raise
-            self.work(run, self.preview)
+            self.run_job(run)
         self.work(lambda: head(repo), confirm)
 
     def open_record(self):
@@ -428,6 +620,12 @@ class Desktop:
         if self.busy:
             self.status.set("当前操作结束后可退出")
             return
+        if self.watching:
+            self.watching.set()
+        if self.icon:
+            self.icon.stop()
+            self.icon = None
+        proposal.session_key = ""
         if not self.cloud:
             self.root.destroy()
             return

@@ -9,7 +9,8 @@ from unittest.mock import MagicMock, patch
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from remote_executor import build, cloud, monitor, proposal, runner, trial
+from remote_executor import build, checkpoint, cloud, history, monitor, proposal, runner, trial
+from remote_executor.local import LocalTask
 
 
 def task():
@@ -196,6 +197,62 @@ class ExecutorTest(unittest.TestCase):
         for name in ("vite.config.ts", "app.test.tsx", "src/__tests__/foo.vue"):
             with self.assertRaises(ValueError):
                 proposal.selection({name: b"x"}, [name], [])
+
+    def test_resume_checks_scope_and_excludes_concurrent_workers(self):
+        import threading
+        local = LocalTask("fix")
+        folder = self.root / "runs" / local.task["id"]
+        stop = threading.Event()
+        spec = dict(identity=local.identity(), taskHash=cloud.digest(cloud.canonical(local.task)),
+                    modelChoice=proposal.MODEL)
+        with self.assertRaises(checkpoint.Paused):
+            with checkpoint.session(folder, spec, local.task, False, lambda _: None, stop) as advance:
+                with self.assertRaises(RuntimeError):
+                    with checkpoint.exclusive(folder):
+                        self.fail("concurrent lock accepted")
+                stop.set()
+                advance("TEST")
+        self.assertEqual("PAUSED", checkpoint.read(folder / "state.json")["stage"])
+        self.assertFalse(history.records(folder.parent, {"origin": "https://example.invalid"}))
+        self.assertEqual(history.records(folder.parent, local.identity())[0][-1], folder)
+        self.assertEqual(history.load(folder)[2], local.task)
+        with self.assertRaises(ValueError):
+            with checkpoint.session(folder, {**spec, "create": ["new.py"]}, local.task, True, print, None):
+                pass
+
+    def test_cached_build_reuses_matching_results_and_rejects_changed_inputs(self):
+        builder = MagicMock(image="sha256:original", tool="pytest")
+        def build_once(files, executable, out):
+            out.mkdir()
+            (out / "build.log").write_bytes(b"log")
+            (out / "junit.tar").write_bytes(b"tests")
+            result = {"image": builder.image, "exitCode": 0, "xmlArchiveSha256": cloud.digest(b"tests")}
+            checkpoint.write(out / "result.json", result)
+            return result
+        builder.run.side_effect = build_once
+        cached = checkpoint.CachedBuild(builder, self.root)
+        target = self.root / "baseline"
+        cached.run({"a": b"sample"}, set(), target)
+        cached.run({"a": b"sample"}, set(), target)
+        builder.run.assert_called_once()
+        with self.assertRaises(ValueError):
+            cached.run({"a": b"changed"}, set(), target)
+        (target / "junit.tar").write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            cached.run({"a": b"sample"}, set(), target)
+
+    @patch("remote_executor.proposal.configured_key", return_value="dummy-fixture")
+    @patch("requests.Session.post")
+    def test_model_cache_does_not_repeat_request_or_save_secret(self, post, key):
+        post.return_value.status_code = 200
+        post.return_value.json.return_value = dict(model=proposal.MODEL, usage={},
+            choices=[dict(finish_reason="stop", message={"content": '{"edits":[]}'})])
+        for _ in range(2):
+            self.assertEqual([], proposal.propose(self.job, {"a.py":"x"}, ["a.py"], self.root))
+        post.assert_called_once()
+        with self.assertRaises(ValueError):
+            proposal.propose(self.job, {"a.py":"y"}, ["a.py"], self.root)
+        self.assertNotIn("dummy-fixture", (self.root / "proposal.json").read_text())
 
     def test_no_zero_test_or_missing_test_success(self):
         before = build.reports(archive(b'<testsuite><testcase name="one"/><testcase name="two"/></testsuite>'))

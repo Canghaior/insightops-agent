@@ -8,7 +8,7 @@ import uuid
 
 import requests
 
-from . import proposal, trial, diagnosis
+from . import proposal, trial, diagnosis, checkpoint
 from .build import Builder, git, head, snapshot
 from .cloud import canonical, digest, uid
 
@@ -77,7 +77,8 @@ def save(folder, identity, task, rev, tool, first, second, reason, patch):
 
 
 def execute(cloud, task, repo, rev, tool, folder, edit=(), context=(), cache=None,
-            progress=lambda stage: None, attempts=1, regression=False, create=(), repair_failed=False):
+            progress=lambda stage: None, attempts=1, regression=False, create=(), repair_failed=False,
+            resume=False, pause=None):
     if attempts not in (1, 2, 3) or ((attempts != 1 or regression) and not (edit or create)):
         raise ValueError("请指定试改范围，尝试次数限 1 到 3 次")
     if repair_failed and regression:
@@ -90,15 +91,22 @@ def execute(cloud, task, repo, rev, tool, folder, edit=(), context=(), cache=Non
         path = repo / name
         if path.exists() or path.is_symlink() or not path.resolve().is_relative_to(repo.resolve()):
             raise ValueError("本机已有同名文件或新增路径不属于该仓库")
-    edit = [*edit, *create]
-    folder.mkdir(mode=0o700, parents=True, exist_ok=False)
-    print("本次运行目录", folder)
-    (folder / "task.json").write_bytes(canonical(task))
+    spec = dict(repo=str(repo.resolve()), revision=rev, tool=tool, cache=str(cache.resolve()) if cache else None,
+                edit=list(edit), context=list(context), create=list(create), modelChoice=proposal.MODEL,
+                identity=cloud.identity(), attempts=attempts, regression=regression, repair_failed=repair_failed,
+                taskHash=digest(canonical(task)))
+    with checkpoint.session(folder, spec, task, resume, progress, pause) as advance:
+        return _run(cloud, task, repo, rev, tool, folder, [*edit, *create], chosen, files,
+                    executable, cache, advance, attempts, regression, repair_failed)
+
+
+def _run(cloud, task, repo, rev, tool, folder, edit, chosen, files, executable, cache,
+         progress, attempts, regression, repair_failed):
     first = second = None
     reason = ""
     patch = b""
     try:
-        builder = Builder(tool, cache, files)
+        builder = checkpoint.CachedBuild(Builder(tool, cache, files), folder)
         progress("BASELINE")
         first = builder.run(files, executable, folder / "baseline")
         initial = None
@@ -125,9 +133,10 @@ def execute(cloud, task, repo, rev, tool, folder, edit=(), context=(), cache=Non
         reason = f"执行受阻（{type(err).__name__}），请在本机核对环境、授权范围和记录。"
         if type(err) in (ValueError, RuntimeError):
             (folder / "issue.txt").write_text(str(err)[:300], encoding="utf8")
-        print(reason)
-        if type(err) in (ValueError, RuntimeError):
-            print(ascii(str(err))[:300])
+        raise RuntimeError(str(err)[:240] if type(err) in (ValueError, RuntimeError) else reason) from err
+    check_task(cloud, task)
+    if patch and head(repo) != rev:
+        raise ValueError("提交已更新，不能交付旧补丁")
     return save(folder, cloud.identity(), task, rev, tool, first, second, reason, patch)
 
 
@@ -142,7 +151,7 @@ def publish(cloud, folder):
     history = cloud.history(packet["report"])
     if receipt not in history["results"]:
         raise RuntimeError("云端回读未匹配，请使用同一目录重试")
-    (folder / "receipt.json").write_bytes(canonical(receipt))
+    checkpoint.write(folder / "receipt.json", receipt)
     print("已核对云端回执", uid(receipt["verificationVersionId"]))
     return receipt
 

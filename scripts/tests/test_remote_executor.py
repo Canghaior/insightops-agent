@@ -1,0 +1,175 @@
+import io
+import json
+from pathlib import Path
+import sys
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import MagicMock, patch
+import uuid
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from remote_executor import build, cloud, proposal, runner
+
+
+def task():
+    return dict(reportId=str(uuid.uuid4()), id=str(uuid.uuid4()), previousVersionId=None,
+                fields=dict(readiness="READY", question="test"))
+
+
+def archive(xml):
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tar:
+        info = tarfile.TarInfo("tests.xml")
+        info.size = len(xml)
+        tar.addfile(info, io.BytesIO(xml))
+    return buf.getvalue()
+
+
+class ExecutorTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.job = task()
+        self.report = self.job["reportId"]
+        self.version = self.job["id"]
+        self.client = cloud.Cloud("https://example.invalid")
+        self.client.account = dict(userId=str(uuid.uuid4()), workspaceId=str(uuid.uuid4()))
+        self.client.history = MagicMock(return_value=dict(versions=[self.job], results=[]))
+
+    def test_untrusted_site(self):
+        for url in ("http://remote.com", "https://u:p@host", "https://host/path", "file:///tmp"):
+            with self.assertRaises(ValueError):
+                cloud.Cloud(url)
+
+    def test_redirect_does_not_send_secret(self):
+        response = MagicMock(status_code=307)
+        self.client.http.request = MagicMock(return_value=response)
+        with self.assertRaises(RuntimeError):
+            self.client.login("name", "dummy")
+        self.assertIs(self.client.http.request.call_args.kwargs["allow_redirects"], False)
+
+    def test_only_latest_pending(self):
+        old = task()
+        self.job["previousVersionId"] = old["id"]
+        history = dict(versions=[self.job, old], results=[])
+        self.assertEqual(cloud.eligible(history), [self.job])
+        self.job["fields"]["readiness"] = "NEEDS_MATERIALS"
+        self.assertEqual(cloud.eligible(history), [])
+        self.job["fields"]["readiness"] = "READY"
+        history["results"].append(dict(taskVersionId=self.version))
+        self.assertEqual(cloud.eligible(history), [])
+
+    def test_frozen_baseline(self):
+        baseline, system = str(uuid.uuid4()), str(uuid.uuid4())
+        self.job.update(engineeringBaselineId=baseline, engineeringBaselineVersion=1, systemId=system)
+        pom = b"<project/>"
+        self.client.call = MagicMock(return_value=dict(baseline=dict(id=baseline, systemId=system, version=1),
+            content=dict(evidence=dict(files=[dict(path="sources/pom.xml", size=len(pom), sha256=cloud.digest(pom))]))))
+        self.client.check_baseline(self.job, "maven", {"pom.xml":pom})
+        for tool in ("pytest", "maven"):
+            with self.assertRaises(ValueError):
+                self.client.check_baseline(self.job, tool, {"pom.xml":b"another version"})
+
+    def test_no_path_escape(self):
+        for p in ("../secrets", "C:\\bin", "a/CON.txt", "x/./a", "/abs", ".GiT/config", "a:stream"):
+            with self.assertRaises(ValueError):
+                build.safe_name(p)
+
+    def test_model_writable_scope(self):
+        files = {"main.py": b"a+a", "test_main.py": b"b"}
+        with self.assertRaises(ValueError):
+            proposal.selection(files, ["test_main.py"], [])
+        for path, old in (("test_main.py","b"), ("main.py","a"), ("../other","c"), ("main.py","")):
+            with self.assertRaises(ValueError):
+                proposal.apply_edits(files, ["main.py"], [dict(path=path, old=old, new="x")])
+        self.assertEqual(files["main.py"], b"a+a")
+
+    def test_no_zero_test_or_missing_test_success(self):
+        before = build.reports(archive(b'<testsuite><testcase name="one"/><testcase name="two"/></testsuite>'))
+        after = build.reports(archive(b'<testsuite><testcase name="one"><skipped/></testcase></testsuite>'))
+        self.assertEqual(after["executed"], 0)
+        self.assertFalse(build.same_tests(before, after))
+        after["cases"] = [["","one"], ["","other"]]
+        self.assertFalse(build.same_tests(before, after))
+        self.assertFalse(build.same_tests(before, dict(cases=before["cases"]*2)))
+
+    def test_bad_xml(self):
+        with self.assertRaises(ValueError):
+            build.reports(archive(b'<!DOCTYPE test><testsuite/>'))
+
+    def test_failing_build_counted(self):
+        results = build.reports(archive(b'<testsuite><testcase name="a"><failure/></testcase></testsuite>'))
+        self.assertEqual((results["failed"],results["executed"]), (1,1))
+
+    def test_stale_and_cross_account_refused(self):
+        packet = runner.save(self.root, self.client.identity(), self.job, "a"*40, "pytest",
+                             None, None, "no Docker", b"")
+        self.assertEqual(packet["command"]["status"], "BLOCKED")
+        self.assertIsNone(packet["command"]["executedAt"])
+        self.client.call = MagicMock()
+        with self.assertRaises(ValueError):
+            self.client.submit(packet, b"tampered")
+        self.client.history.return_value["versions"].append(dict(task(), previousVersionId=self.version))
+        with self.assertRaises(ValueError):
+            self.client.submit(packet, b"")
+        self.client.history.return_value["versions"].pop()
+        self.client.account["workspaceId"] = str(uuid.uuid4())
+        with self.assertRaises(ValueError):
+            self.client.submit(packet, b"")
+        self.client.call.assert_not_called()
+
+    def test_retry_does_not_change_submission(self):
+        packet = runner.save(self.root, self.client.identity(), self.job, "a"*40, "pytest",
+                             None, None, "blocked", b"")
+        result = dict(taskVersionId=self.version, verificationVersionId=str(uuid.uuid4()), patch=None)
+        self.client.call = MagicMock(side_effect=[TimeoutError(),result])
+        with self.assertRaises(TimeoutError):
+            runner.publish(self.client,self.root)
+        self.client.history.return_value["results"].append(result)
+        self.assertEqual(runner.publish(self.client, self.root),result)
+        self.assertEqual(self.client.call.call_args_list[0],self.client.call.call_args_list[1])
+        self.assertEqual(packet,json.loads((self.root/"packet.json").read_bytes()))
+
+    def test_trial_does_not_touch_worktree_or_overwrite_branch(self):
+        repo = self.root/"repo"
+        repo.mkdir()
+        build.git(repo,"init","-q")
+        source = repo/"lib.py"
+        source.write_bytes(b"fee = 3\n")
+        build.git(repo,"add","lib.py")
+        build.git(repo,"-c","user.name=Test","-c","user.email=test@example.invalid","commit","-qm","baseline")
+        rev = build.head(repo)
+        source.write_bytes(b"local changes")
+        files, modes = build.snapshot(repo,rev)
+        self.assertEqual(files["lib.py"],b"fee = 3\n")
+        modified = proposal.apply_edits(files,["lib.py"],[dict(path="lib.py",old="3",new="4")])
+        diff = proposal.make_patch(files,modified,modes)
+        passed = dict(image="sha256:test",executed=1,failed=0,skipped=0,exitCode=0,xmlArchiveSha256="0"*64)
+        runner.save(self.root,self.client.identity(),self.job,rev,"pytest",passed,passed,"",diff)
+        with self.assertRaises(ValueError):
+            runner.create_branch(repo,self.root,"0"*64)
+        name, commit=runner.create_branch(repo,self.root,cloud.digest(diff))
+        self.assertEqual(build.git(repo,"show",name+":lib.py"),b"fee = 4\n")
+        self.assertEqual(build.head(repo),rev)
+        self.assertEqual(source.read_bytes(),b"local changes")
+        with self.assertRaises(ValueError):
+            runner.create_branch(repo,self.root,cloud.digest(diff))
+        self.assertEqual(build.git(repo,"rev-parse",name).decode().strip(),commit)
+
+    @patch("remote_executor.runner.Builder")
+    @patch("remote_executor.runner.snapshot",return_value=({"x.py":b"x=0\n"},set()))
+    @patch("remote_executor.proposal.propose")
+    def test_no_model_after_failed_baseline(self, propose, _, builder):
+        builder.return_value.run.return_value=dict(image="sha256:i", passed=False, executed=0,
+                                                  exitCode=1, failed=0, skipped=0, xmlArchiveSha256="a"*64)
+        folder = self.root/"failed"
+        data=runner.execute(self.client,self.job,self.root,"a"*40,"pytest",folder,["x.py"])
+        self.assertEqual(data["command"]["status"],"BLOCKED")
+        propose.assert_not_called()
+        self.assertFalse((folder/"candidate.patch").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

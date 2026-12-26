@@ -1,0 +1,147 @@
+"""One frozen version, one durable outbox entry. The source checkout is never written."""
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import uuid
+
+import requests
+
+from . import proposal
+from .build import Builder, git, head, same_tests, snapshot
+from .cloud import canonical, digest, uid
+
+
+def describe(result):
+    return (f'退出码 {result["exitCode"]}，执行 {result["executed"]}，'
+            f'失败或错误 {result["failed"]}，跳过 {result["skipped"]}，'
+            f'报告包 SHA256 {result["xmlArchiveSha256"]}')
+
+
+def check_task(cloud, task):
+    actual = cloud.pending(task["reportId"], task["id"])
+    if actual != task:
+        raise ValueError("远程任务内容已变化")
+
+
+def save(folder, identity, task, rev, tool, first, second, reason, patch):
+    executed = first is not None and first["executed"] > 0
+    details = []
+    if first:
+        details.append("基线 " + describe(first))
+    if second:
+        details.append("候选 " + describe(second))
+    if reason:
+        details.append(reason)
+    if (folder / "model.json").is_file():
+        model = json.loads((folder / "model.json").read_bytes())
+        details.append(f'请求 {model["requested"]}，返回 {model["returned"]}，'
+                       f'估算人民币 {model.get("estimatedCny", "未知")}')
+    review = "需维护者复核业务验收条件。未更改原仓库。"
+    if patch:
+        details.append("候选构建通过，基线实际执行的用例均再次执行。")
+    if not second and not reason:
+        details.append("仅验证原提交，未试改。")
+    version = uid(task["id"])
+    request = str(uuid.uuid5(uuid.NAMESPACE_URL, "insightops:desktop:v1:" + version))
+    command = dict(requestId=request, previousVerificationVersionId=None,
+                   status="EXECUTED" if executed else "BLOCKED", impact="INCONCLUSIVE",
+                   method="桌面执行器 / 断网 Docker / " + tool,
+                   environment=first["image"] if first else tool,
+                   observation="\n".join(details) if executed else "",
+                   limits=review, blocker="" if executed else "\n".join(details)[:1000],
+                   executedBy="InsightOps 桌面执行器" if executed else None,
+                   executedAt=datetime.now(timezone.utc).isoformat() if executed else None,
+                   sourceRevision=rev, candidateRevision="patch sha256 " + digest(patch) if patch else "",
+                   unfinished=reason or review, uploadIds=[])
+    packet = dict(identity=identity, report=uid(task["reportId"]), version=version,
+                  taskSha256=digest(canonical(task)), command=command, patchSha256=digest(patch))
+    if patch:
+        (folder / "candidate.patch").write_bytes(patch)
+    tmp = folder / "packet.tmp"
+    tmp.write_bytes(canonical(packet))
+    tmp.replace(folder / "packet.json")
+    return packet
+
+
+def execute(cloud, task, repo, rev, tool, folder, edit=(), context=(), cache=None):
+    check_task(cloud, task)
+    files, executable = snapshot(repo, rev)
+    cloud.check_baseline(task, tool, files)
+    chosen = proposal.selection(files, edit, context) if edit else None
+    folder.mkdir(mode=0o700, parents=True, exist_ok=False)
+    print("本次运行目录", folder)
+    (folder / "task.json").write_bytes(canonical(task))
+    first = second = None
+    reason = ""
+    patch = b""
+    try:
+        builder = Builder(tool, cache)
+        first = builder.run(files, executable, folder / "baseline")
+        if not first["passed"]:
+            reason = "基线构建失败或没有可核实的实测用例，未试改。"
+        elif first["executed"] != len(set(map(tuple, first["cases"]))):
+            reason = "基线有重复的用例标识，无法逐项核对，未试改。"
+        elif edit:
+            check_task(cloud, task)
+            if head(repo) != rev:
+                raise ValueError("仓库已更新")
+            changes = proposal.propose(task, chosen, edit, folder)
+            candidate = proposal.apply_edits(files, edit, changes)
+            trial = proposal.make_patch(files, candidate, executable)
+            (folder / "trial.diff").write_bytes(trial)
+            second = builder.run(candidate, executable, folder / "candidate")
+            if not second["passed"] or not same_tests(first, second):
+                reason = "候选失败、缺少原用例或用例标识重复。试改仅保存在本机。"
+            else:
+                patch = trial
+    except (ValueError, RuntimeError, KeyError, IndexError, TypeError, OSError,
+            subprocess.SubprocessError, requests.RequestException) as err:
+        # Never forward raw exceptions, headers, local paths or build logs to the cloud.
+        reason = f"执行受阻（{type(err).__name__}），请在本机核对环境、授权范围和记录。"
+        print(reason)
+        if type(err) in (ValueError, RuntimeError):
+            print(ascii(str(err))[:300])
+    return save(folder, cloud.identity(), task, rev, tool, first, second, reason, patch)
+
+
+def publish(cloud, folder):
+    if (folder / "receipt.json").exists():
+        raise ValueError("此目录已有云端回执，无需重发")
+    packet = json.loads((folder / "packet.json").read_bytes())
+    patch = (folder / "candidate.patch").read_bytes() if (folder / "candidate.patch").exists() else b""
+    if digest(patch) != packet["patchSha256"]:
+        raise ValueError("本地补丁摘要与待提交记录不符")
+    receipt = cloud.submit(packet, patch)
+    history = cloud.history(packet["report"])
+    if receipt not in history["results"]:
+        raise RuntimeError("云端回读未匹配，请使用同一目录重试")
+    (folder / "receipt.json").write_bytes(canonical(receipt))
+    print("已核对云端回执", uid(receipt["verificationVersionId"]))
+    return receipt
+
+
+def create_branch(repo, folder, approved_hash):
+    """Create a new branch with an isolated index. Never move HEAD or overwrite a ref."""
+    packet = json.loads((folder / "packet.json").read_bytes())
+    patch = (folder / "candidate.patch").read_bytes()
+    version = uid(packet["version"])
+    rev = packet["command"]["sourceRevision"]
+    if not patch or digest(patch) != approved_hash or packet["patchSha256"] != approved_hash:
+        raise ValueError("补丁与预览不一致")
+    if head(repo) != rev or packet["command"]["candidateRevision"] != "patch sha256 " + approved_hash:
+        raise ValueError("基线或候选版本已变化")
+    name = "insightops/" + version
+    with tempfile.TemporaryDirectory() as tmp:
+        index = Path(tmp) / "index"
+        git(repo, "read-tree", rev, index=index)
+        git(repo, "apply", "--cached", "--whitespace=nowarn", "-", input=patch, index=index)
+        tree = git(repo, "write-tree", index=index).decode().strip()
+        commit = git(repo, "-c", "user.name=InsightOps Desktop", "-c", "user.email=desktop@insightops.invalid",
+                     "commit-tree", tree, "-p", rev, "-m", "Trial for task " + version, index=index).decode().strip()
+        try:
+            git(repo, "update-ref", "refs/heads/" + name, commit, "0" * 40, stderr=subprocess.PIPE)
+        except subprocess.CalledProcessError as error:
+            raise ValueError("无法创建分支。请检查同名分支及仓库写入权限。") from error
+    return name, commit

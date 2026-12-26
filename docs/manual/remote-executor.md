@@ -1,0 +1,44 @@
+# 在电脑上执行云端的单项任务
+
+云端保存任务和结果，桌面程序主动连接 HTTPS 工作台。电脑不监听端口，云端无法选择电脑上的路径、命令或 Docker 镜像。一个操作员在一台电脑上领取并复核任务。电脑关机时不会执行新任务。
+
+## 第一次使用
+
+1. 在云端以工作区所有者或系统管理员登录，打开可记录验证的业务系统报告。在「单项任务」中选择「建立单项任务」，写明允许修改的文件和验收条件。将状态设为「可交给执行者」并保存。需要 Maven 时，报告必须已绑定冻结的工程基线。
+2. 打开 Docker Desktop 并等待 Linux 引擎就绪。在 Windows 双击 [启动桌面执行器](../../scripts/Start-Remote-Executor.cmd)。输入工作台用户名和密码，若账号没有 MFA 直接在验证码处回车。密码在终端内输入且不回显。无需输入 SSH 私钥或 VPS 密码。
+3. 选择报告和任务。输入可信 Git 仓库的根目录，选择工具链。执行器读取当前 HEAD 对应的已提交文件，忽略没有提交的本地修改。请先确认版本与任务相符。
+4. 只跑测试时，在试改文件处直接回车。需要模型试改时，逐个填写允许修改的实现文件，例如 `src/billing.py;src/prices.py`。可以把 `tests/test_billing.py` 填入只读上下文。请在输入 RUN 前确认任务范围和文件内容允许发送给模型。
+5. 输入 `RUN` 后执行基线。通过后才会按所选范围尝试修改并执行候选。查看结果和补丁，输入 `SEND` 后回传到原任务。其他输入会将记录保留在本机。回到网页刷新任务和验证记录即可查看。已上传的成功补丁在关联验证的交接包中。
+6. 需要采用补丁时，先在本机创建独立分支，对照业务要求复核。程序不会直接改动当前分支、工作目录或推送到远端。
+
+## 准备环境
+
+需要 Python 3.11 或更新版本、requests、Git 和本机 Linux Docker 引擎。命令行请从项目根目录运行。Windows 使用 Docker Desktop 的 Linux 引擎，Linux 使用本机 Docker socket。未安装依赖时运行以下命令。
+
+```powershell
+python -m pip install -r scripts/remote_executor/requirements.txt
+docker build -t insightops-local-toolchains:20261129 infra/local-execution
+docker pull maven:3.9.11-eclipse-temurin-21
+```
+
+- pytest、CMake 和 CTest 共用本机预装镜像。需要额外依赖时，在本机制作包含这些依赖的工具链镜像。Java 使用 Maven 离线模式，缓存必须为独立依赖目录，不能包含 settings.xml、认证信息或个人配置。Maven 校验报告中的基线版本、POM 和随基线冻结的源码。
+- 试改读取进程环境中的 DEEPSEEK_API_KEY，缺少时读取本套 InsightOps 安装目录的 .env，仍缺少则在终端隐式输入。模型为 deepseek-v4-pro，调用发生在桌面端，使用本机配置的额度，不计入云端工作区自动限额。只发送任务字段和所选文件，最多 12 份、合计 64 KB。试改仅支持替换已有源码的唯一文本片段。不会将仓库整体上传。
+- 仅选择可信仓库。容器使用断网、非 root、只读源码、临时构建区和固定命令，最长 300 秒，2 核、2 GB。每轮冻结镜像 ID。请勿把包含凭据、私有配置或未经授权材料的工程交给执行器。测试报告由项目代码生成，执行器不会替维护者判断业务通过。
+- 本地记录在用户主目录下的 `.insightops/remote-runs/<任务版本 UUID>`。目录含任务、测试日志、JUnit 归档、模型用量、补丁、待回传记录和回执。不要公开分享整个目录。云端只接收结果字段和通过检查后授权发送的补丁，失败的试改留在本地。
+
+## 监听、重发和新建分支
+
+命令行中的报告和任务版本 ID 来自前两条命令。默认站点为 https://insightops.canghaior.com。每次登录会建立独立会话，程序正常退出时注销。命令行不会保存密码。
+
+```powershell
+python -X utf8 -m scripts.remote_executor reports
+python -X utf8 -m scripts.remote_executor tasks <报告ID>
+python -X utf8 -m scripts.remote_executor run <报告ID> --version <任务版本ID> --repo D:\Projects\demo --tool pytest --edit src/billing.py --context tests/test_billing.py
+python -X utf8 -m scripts.remote_executor run <报告ID> --watch --repo D:\Projects\demo --tool pytest
+python -X utf8 -m scripts.remote_executor submit <运行目录>
+python -X utf8 -m scripts.remote_executor branch <运行目录> --repo D:\Projects\demo
+```
+
+监听每 30 秒检查一次指定报告，只列出最新、就绪且没有结果的任务版本，各任务均需本机确认。Ctrl+C 结束。其他工具链为 `--tool cmake` 和 `--tool maven --maven-cache <离线依赖目录>`。每次运行先核对任务和本机提交。回传失败用原目录 submit，保留同一请求 ID，防止网络重试生成重复结果。旧版本被更正后会拒绝回传。没有分布式抢占锁，请避免多台电脑同时执行同一任务，以防重复模型费用。
+
+`branch` 只对本地通过检查的候选补丁使用。确认预览后输入 `BRANCH`，生成 `insightops/<任务版本ID>`，拒绝覆盖已有分支。用 `git diff HEAD...<新分支>` 查看差异。不采用时保留原分支即可。基线提交改变、补丁内容变化或原测试缺失时，重新核对任务和代码，必要时在云端建立新的任务版本。

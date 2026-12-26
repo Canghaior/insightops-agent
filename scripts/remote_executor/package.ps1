@@ -1,0 +1,22 @@
+param(
+    [Parameter(Mandatory)][string]$Output,
+    [string]$Python = "python.exe",
+    [string]$MakeNsis = "makensis.exe"
+)
+$ErrorActionPreference = 'Stop'
+$repo = (Resolve-Path "$PSScriptRoot/../..").Path
+$dir = (New-Item -Force -ItemType Directory -Path $Output).FullName
+Push-Location $repo
+try {
+    & $Python -m PyInstaller --noconfirm --windowed --onefile --noupx --name InsightOps --paths $repo --distpath $dir --workpath "$dir/build" --specpath "$dir/build" "$PSScriptRoot/entry.py"
+    if ($LASTEXITCODE) { throw "PyInstaller failed" }
+    $job = Start-Process "$dir/InsightOps.exe" -ArgumentList '--self-test' -PassThru -WindowStyle Hidden
+    if (!$job.WaitForExit(60000) -or $job.ExitCode) { throw "GUI self-test failed" }
+    & $MakeNsis /INPUTCHARSET UTF8 "/DOUTPUT=$dir" "/DMANUAL=$repo\docs\manual\remote-executor.md" "$PSScriptRoot/windows.nsi"
+    if ($LASTEXITCODE) { throw "NSIS failed" }
+    Get-FileHash "$dir/InsightOps.exe","$dir/InsightOps-Setup.exe" | ForEach-Object {
+        "$($_.Hash.ToLower())  $(Split-Path -Leaf $_.Path)"
+    } | Set-Content -Encoding ascii "$dir/SHA256SUMS"
+} finally {
+    Pop-Location
+}

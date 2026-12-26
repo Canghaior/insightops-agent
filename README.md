@@ -1,5 +1,7 @@
 # InsightOps
 
+> [Windows 图形执行器](scripts/Start-Desktop-Executor.cmd) · [连接设备、执行与回传](docs/manual/remote-executor.md) · 需要 V65 及以上工作台。
+
 > 2026-12-26 · [桌面远程工程执行器](docs/manual/remote-executor.md) 可主动领取工作台的单项任务，在本机断网容器中执行 Maven、pytest 或 CTest。支持限定源码范围的 DeepSeek Pro 试改，复核后回传结果和补丁。Windows 可运行 [启动脚本](scripts/Start-Remote-Executor.cmd)。
 
 > **2026-12-13 · 第一阶段内部候选**　日常开发只用 `D:\AGENT-JUNDAO\1-Agent-LJW` 的 `develop`。从 [开发、运行和恢复手册](docs/operations/phase1.md) 开始。原 20410 环境保持独立，旧章节的固定端口、里程碑和部署记录仅供追溯。

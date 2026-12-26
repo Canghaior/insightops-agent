@@ -65,7 +65,8 @@ def save(folder, identity, task, rev, tool, first, second, reason, patch):
     return packet
 
 
-def execute(cloud, task, repo, rev, tool, folder, edit=(), context=(), cache=None):
+def execute(cloud, task, repo, rev, tool, folder, edit=(), context=(), cache=None,
+            progress=lambda stage: None):
     check_task(cloud, task)
     files, executable = snapshot(repo, rev)
     cloud.check_baseline(task, tool, files)
@@ -78,6 +79,7 @@ def execute(cloud, task, repo, rev, tool, folder, edit=(), context=(), cache=Non
     patch = b""
     try:
         builder = Builder(tool, cache)
+        progress("BASELINE")
         first = builder.run(files, executable, folder / "baseline")
         if not first["passed"]:
             reason = "基线构建失败或没有可核实的实测用例，未试改。"
@@ -87,10 +89,12 @@ def execute(cloud, task, repo, rev, tool, folder, edit=(), context=(), cache=Non
             check_task(cloud, task)
             if head(repo) != rev:
                 raise ValueError("仓库已更新")
+            progress("PROPOSE")
             changes = proposal.propose(task, chosen, edit, folder)
             candidate = proposal.apply_edits(files, edit, changes)
             trial = proposal.make_patch(files, candidate, executable)
             (folder / "trial.diff").write_bytes(trial)
+            progress("TEST")
             second = builder.run(candidate, executable, folder / "candidate")
             if not second["passed"] or not same_tests(first, second):
                 reason = "候选失败、缺少原用例或用例标识重复。试改仅保存在本机。"

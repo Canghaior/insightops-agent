@@ -1,0 +1,317 @@
+"""Tk desktop for a signed-in operator. All network and build work runs off the UI thread."""
+import json
+import os
+from pathlib import Path
+from queue import Empty, Queue
+from threading import Thread
+import tkinter as tk
+from tkinter import filedialog, messagebox, ttk
+from tkinter.scrolledtext import ScrolledText
+
+from . import runner
+from .build import head
+from .cloud import Cloud, eligible, uid, digest
+from .device import Device
+
+ROOT = Path.home() / ".insightops" / "remote-runs"
+LABEL = dict(CLAIM="已领取", BASELINE="正在执行基线测试", PROPOSE="DeepSeek Pro 正在试改",
+             TEST="正在执行候选测试", RETRY="正在重试", REVIEW="等待复核", RELEASE="已释放任务")
+
+
+def fields(value):
+    return [p.strip() for p in value.split(";") if p.strip()]
+
+
+class Desktop:
+    def __init__(self, root):
+        self.root = root
+        root.title("InsightOps   /   桌面工程执行器")
+        root.geometry("940x750")
+        root.minsize(760, 610)
+        root.protocol("WM_DELETE_WINDOW", self.close)
+        self.events = Queue()
+        self.busy = False
+        self.cloud = self.device = self.folder = self.task = self.preview_hash = None
+        self.status = tk.StringVar(value="请使用工作台账号连接")
+        self.page = ttk.Frame(root, padding=18)
+        self.page.pack(fill="both", expand=True)
+        ttk.Label(root, textvariable=self.status, padding=(18, 10), foreground="#095f74").pack(fill="x")
+        self.form()
+        root.after(80, self.poll)
+
+    def notify(self, text):
+        self.events.put((self.status.set, LABEL.get(text, text)))
+
+    def poll(self):
+        try:
+            while True:
+                fn, arg = self.events.get_nowait()
+                fn(arg)
+        except Empty:
+            pass
+        self.root.after(80, self.poll)
+
+    def work(self, job, done, text="正在读取…"):
+        if self.busy:
+            return
+        self.busy = True
+        self.status.set(text)
+        def finish(pair):
+            self.busy = False
+            value, err = pair
+            if err:
+                self.status.set(err)
+                messagebox.showerror("操作未完成", err)
+            else:
+                self.status.set("已完成")
+                done(value)
+        def run():
+            try:
+                value = job()
+            except Exception as exc:
+                err = str(exc) if type(exc) in (ValueError, RuntimeError) else type(exc).__name__
+                self.events.put((finish, (None, err[:260])))
+            else:
+                self.events.put((finish, (value, "")))
+        Thread(target=run, daemon=True).start()
+
+    def button(self, parent, title, fn):
+        ttk.Button(parent, text=title, command=lambda: None if self.busy else fn()).pack(side="left", padx=4)
+
+    def line(self, title=""):
+        row = ttk.Frame(self.page)
+        row.pack(fill="x", pady=4)
+        if title:
+            ttk.Label(row, text=title, width=14).pack(side="left")
+        return row
+
+    def entry(self, title, value="", secret=False, browse=False):
+        row = self.line(title)
+        var = tk.StringVar(value=value)
+        ttk.Entry(row, textvariable=var, show="*" if secret else "").pack(side="left", fill="x", expand=True)
+        if browse:
+            self.button(row, "浏览", lambda: var.set(filedialog.askdirectory() or var.get()))
+        return var
+
+    def heading(self, title):
+        for w in self.page.winfo_children():
+            w.destroy()
+        ttk.Label(self.page, text=title, font=("Microsoft YaHei UI", 16, "bold")).pack(anchor="w", pady=(0, 8))
+
+    def form(self):
+        self.heading("连接工作台")
+        self.site = self.entry("站点", "https://insightops.canghaior.com")
+        self.user = self.entry("用户名", "alpha-owner")
+        self.password = self.entry("密码", secret=True)
+        self.mfa = self.entry("动态码（可选）", secret=True)
+        self.name = self.entry("设备名", "我的电脑")
+        self.button(self.line(), "登录并连接", self.connect)
+        ttk.Label(self.page, text="仅连接你信任的站点。密码不会保存到磁盘。").pack(anchor="w", pady=12)
+
+    def connect(self):
+        site, name = self.site.get().strip(), self.name.get().strip()
+        creds = self.user.get().strip(), self.password.get(), self.mfa.get().strip() or None
+        self.password.set("")
+        self.mfa.set("")
+        def login():
+            cloud = Cloud(site)
+            try:
+                cloud.login(*creds)
+                return cloud, Device(cloud, name, self.notify)
+            except Exception:
+                cloud.close()
+                raise
+        self.work(login, self.dashboard, "正在登录并登记设备…")
+
+    def dashboard(self, pair):
+        self.cloud, self.device = pair
+        self.heading("工程任务   /   " + self.name.get())
+        row = self.line()
+        self.button(row, "刷新报告", self.reports)
+        self.button(row, "打开本机记录", self.open_record)
+        self.button(row, "断开并退出", self.close)
+        self.report = ttk.Combobox(self.line("业务报告"), state="readonly")
+        self.report.pack(fill="x")
+        self.report.bind("<<ComboboxSelected>>", self.tasks)
+        self.choice = ttk.Combobox(self.line("就绪任务"), state="readonly")
+        self.choice.pack(fill="x")
+        self.choice.bind("<<ComboboxSelected>>", self.choose)
+        self.repo = self.entry("Git 仓库", browse=True)
+        self.tool = ttk.Combobox(self.line("工具链"), state="readonly", values=("pytest", "cmake", "maven"))
+        self.tool.pack(fill="x")
+        self.tool.current(0)
+        self.cache = self.entry("Maven 缓存", str(Path.home() / ".m2/repository"), browse=True)
+        self.edit = self.entry("可改文件")
+        self.context = self.entry("只读文件")
+        ttk.Label(self.page, text="使用相对路径，多个文件用分号分隔。可改文件留空时仅测试。").pack(anchor="w")
+        row = self.line()
+        self.button(row, "检查并执行", self.start)
+        self.button(row, "回传已预览的结果", self.send)
+        self.button(row, "创建本机分支", self.branch)
+        self.button(row, "释放任务", self.release)
+        self.text = ScrolledText(self.page, wrap="word", height=9, padx=10, pady=8)
+        self.text.pack(fill="both", expand=True, pady=8)
+        self.reports()
+
+    def show(self, value):
+        self.text.configure(state="normal")
+        self.text.delete("1.0", "end")
+        self.text.insert("1.0", value)
+        self.text.configure(state="disabled")
+
+    def reports(self):
+        if self.device.version:
+            self.status.set("先回传或释放当前任务")
+            return
+        self.report.set("")
+        self.report["values"] = ()
+        self.reset()
+        def loaded(items):
+            self.rows = [r for r in items if r["reportType"] == "RESEARCH"]
+            self.report["values"] = [r["title"] + " · " + r["id"][:8] for r in self.rows]
+            self.status.set("请选择报告" if self.rows else "最近 50 份报告没有研究报告")
+        self.work(lambda: self.cloud.call("reports?page=0&size=50")["items"], loaded)
+
+    def reset(self):
+        self.task = self.folder = self.preview_hash = None
+        self.choice.set("")
+        self.choice["values"] = ()
+        self.edit.set("")
+        self.context.set("")
+        self.show("")
+
+    def tasks(self, _):
+        if self.busy or self.device.version:
+            self.report.set("")
+            self.status.set("等待操作结束，回传或释放后再切换")
+            return
+        report = self.rows[self.report.current()]["id"]
+        self.reset()
+        def loaded(items):
+            self.items = items
+            self.choice["values"] = [t["fields"]["question"][:80] + " · " + t["id"][:8] for t in items]
+            self.status.set("请选择任务" if items else "该报告暂无就绪任务")
+        self.work(lambda: eligible(self.cloud.history(report)), loaded)
+
+    def choose(self, _):
+        if self.busy or self.device.version:
+            self.choice.set("")
+            return
+        self.task = self.items[self.choice.current()]
+        self.folder = None
+        self.edit.set("")
+        self.context.set("")
+        self.tool.set("maven" if self.task.get("engineeringBaselineId") else "pytest")
+        self.show(json.dumps(self.task["fields"], ensure_ascii=False, indent=2))
+
+    def start(self):
+        if not self.task or not self.repo.get().strip() or self.device.version or not self.choice.get():
+            self.status.set("请选择任务与仓库，先释放已领取的任务")
+            return
+        task = self.task
+        repo = Path(self.repo.get()).resolve()
+        tool, cache = self.tool.get(), Path(self.cache.get())
+        edit, context = fields(self.edit.get()), fields(self.context.get())
+        folder = ROOT / uid(task["id"])
+        if (folder / "packet.json").exists():
+            self.preview(folder)
+            return
+        def confirm(rev):
+            detail = f"{task['fields']['question']}\n{tool} · {repo}\n{rev}\n"
+            detail += (f"将任务和以下文件发给 DeepSeek Pro\n试改 {edit}\n只读 {context}" if edit else "只跑基线测试")
+            if not messagebox.askokcancel("确认本机执行范围", detail):
+                return
+            def run():
+                self.device.progress("CLAIM", task["id"])
+                try:
+                    runner.execute(self.cloud, task, repo, rev, tool, folder, edit, context, cache,
+                                   progress=self.device.progress)
+                    self.device.progress("REVIEW")
+                    return folder
+                except Exception:
+                    self.device.progress("RELEASE")
+                    raise
+            self.work(run, self.preview)
+        self.work(lambda: head(repo), confirm)
+
+    def open_record(self):
+        if self.device.version:
+            self.status.set("先回传或释放当前任务")
+            return
+        path = filedialog.askdirectory(initialdir=ROOT if ROOT.is_dir() else Path.home())
+        if path:
+            self.reset()
+            self.preview(Path(path))
+
+    def preview(self, folder):
+        self.folder = None
+        try:
+            raw = (folder / "packet.json").read_bytes()
+            packet = json.loads(raw)
+            if packet["identity"] != self.cloud.identity():
+                raise ValueError()
+            patch = folder / "candidate.patch"
+            content = patch.read_bytes() if patch.exists() else b""
+            if digest(content) != packet["patchSha256"]:
+                raise ValueError()
+            self.show(str(folder) + "\n" + json.dumps(packet, ensure_ascii=False, indent=2) + "\n" + content.decode())
+            self.preview_hash = digest(raw)
+            self.folder = folder
+            self.status.set("已回传" if (folder / "receipt.json").exists() else "请复核测试结果和补丁，确认后回传")
+        except (ValueError, KeyError, OSError, TypeError):
+            self.status.set("记录不完整、摘要不符或账号不匹配")
+
+    def approved(self):
+        if not self.folder:
+            raise ValueError("请先预览执行记录")
+        raw = (self.folder / "packet.json").read_bytes()
+        if digest(raw) != self.preview_hash:
+            raise ValueError("记录已变更，请重新预览")
+        return json.loads(raw)
+
+    def send(self):
+        if not self.folder or not messagebox.askyesno("发送结果", "向原任务回传上方记录和补丁？"):
+            return
+        def submit():
+            self.approved()
+            if self.device.version:
+                self.device.progress("REVIEW")
+            runner.publish(self.cloud, self.folder)
+            if self.device.version:
+                self.device.progress("RELEASE")
+        self.work(submit, lambda _: self.status.set("结果已回传，云端回执已核对"))
+
+    def branch(self):
+        if not self.folder or not self.repo.get().strip() or not (self.folder / "candidate.patch").is_file():
+            self.status.set("请打开含补丁的记录并指定仓库")
+            return
+        repo = Path(self.repo.get()).resolve()
+        if messagebox.askyesno("新建分支", f"在 {repo} 新建分支？当前工作目录保持不变。"):
+            self.work(lambda: runner.create_branch(repo, self.folder, self.approved()["patchSha256"]),
+                      lambda pair: self.status.set("已创建 " + pair[0]))
+
+    def release(self):
+        if self.device.version:
+            self.work(lambda: self.device.progress("RELEASE"), lambda _: self.reports())
+
+    def close(self):
+        if self.busy:
+            self.status.set("当前操作结束后可退出")
+            return
+        if not self.cloud:
+            self.root.destroy()
+            return
+        def logout():
+            for resource in (self.device, self.cloud):
+                try:
+                    resource.close()
+                except Exception:
+                    self.notify("连接异常，请在工作台检查并注销当前会话")
+        self.work(logout, lambda _: self.root.destroy(), "正在断开设备并注销…")
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    window = tk.Tk()
+    Desktop(window)
+    window.mainloop()

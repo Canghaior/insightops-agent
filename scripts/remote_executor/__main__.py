@@ -11,7 +11,7 @@ import time
 
 import requests
 
-from .build import head, IMAGES
+from .build import DOCKER, frontend, head, IMAGES, snapshot
 from .cloud import Cloud, eligible, uid
 from .local import LocalTask
 from .runner import create_branch, execute, publish
@@ -52,7 +52,7 @@ def configure(cloud, args):
     if not directory:
         raise ValueError("需要明确选择仓库")
     args.repo = Path(directory)
-    args.tool = "maven" if task.get("engineeringBaselineId") else choose(["pytest", "cmake"], str)
+    args.tool = "maven" if task.get("engineeringBaselineId") else choose(["pytest", "cmake", "frontend"], str)
     args.maven_cache = (Path(input("专用 Maven 离线依赖缓存目录 > ").strip().strip('"'))
                         if args.tool == "maven" else None)
     edit = input("允许试改的实现文件，相对路径用分号分隔。直接回车只跑测试 > ")
@@ -165,7 +165,12 @@ def main():
     local.add_argument("--regression", action="store_true")
     for cmd in (local, run):
         cmd.add_argument("--repair-failed", action="store_true", help="授权修复已有失败的测试，不修改测试")
+    prepare = commands.add_parser("prepare-frontend", help="准备公共 npm 依赖，不执行安装脚本")
+    prepare.add_argument("--repo", required=True, type=Path)
     args = p.parse_args()
+    if args.action == "prepare-frontend":
+        print(frontend.prepare(snapshot(args.repo, head(args.repo))[0], DOCKER))
+        return
     if args.action == "local":
         session = LocalTask(args.question)
         args.version = args.report = session.task["id"]

@@ -98,7 +98,7 @@ def execute(cloud, task, repo, rev, tool, folder, edit=(), context=(), cache=Non
     reason = ""
     patch = b""
     try:
-        builder = Builder(tool, cache)
+        builder = Builder(tool, cache, files)
         progress("BASELINE")
         first = builder.run(files, executable, folder / "baseline")
         initial = None
@@ -123,6 +123,8 @@ def execute(cloud, task, repo, rev, tool, folder, edit=(), context=(), cache=Non
             subprocess.SubprocessError, requests.RequestException) as err:
         # Never forward raw exceptions, headers, local paths or build logs to the cloud.
         reason = f"执行受阻（{type(err).__name__}），请在本机核对环境、授权范围和记录。"
+        if type(err) in (ValueError, RuntimeError):
+            (folder / "issue.txt").write_text(str(err)[:300], encoding="utf8")
         print(reason)
         if type(err) in (ValueError, RuntimeError):
             print(ascii(str(err))[:300])

@@ -179,6 +179,24 @@ class ExecutorTest(unittest.TestCase):
         self.assertNotIn("do-not-disclose", str(hint))
         self.assertNotIn("private_case", str(hint))
 
+    def test_frontend_locked_dependencies(self):
+        project = {"package.json": b'{"name":"ui","scripts":{"preinstall":"not-run"},"dependencies":{"vue":"^3.5.0"}}'}
+        with self.assertRaises(ValueError):
+            build.frontend.inputs(project)
+        info = dict(resolved="https://registry.npmjs.org/vue/-/vue-3.5.0.tgz", integrity="sha512-" + "a"*86 + "==")
+        lock = dict(lockfileVersion=3, packages={"": {}, "node_modules/vue": info})
+        project["package-lock.json"] = cloud.canonical(lock)
+        tag, data = build.frontend.inputs(project)
+        self.assertTrue(tag.startswith("insightops-npm:"))
+        self.assertNotIn("preinstall", str(data))
+        info["resolved"] = "file:/private/x"
+        project["package-lock.json"] = cloud.canonical(lock)
+        with self.assertRaises(ValueError):
+            build.frontend.inputs(project)
+        for name in ("vite.config.ts", "app.test.tsx", "src/__tests__/foo.vue"):
+            with self.assertRaises(ValueError):
+                proposal.selection({name: b"x"}, [name], [])
+
     def test_no_zero_test_or_missing_test_success(self):
         before = build.reports(archive(b'<testsuite><testcase name="one"/><testcase name="two"/></testsuite>'))
         after = build.reports(archive(b'<testsuite><testcase name="one"><skipped/></testcase></testsuite>'))

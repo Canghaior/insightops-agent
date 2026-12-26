@@ -15,8 +15,9 @@ from .cloud import canonical
 
 MODEL = "deepseek-v4-pro"
 session_key = ""
-SOURCE = re.compile(r".+\.(py|java|cpp|cc|hpp|h|c|cxx|hxx)$", re.I)
-TEST = re.compile(r"(^|/)(tests?/|test_|conftest\.py)|tests?\.(?:py|java|cpp|cc|c)$", re.I)
+SOURCE = re.compile(r".+\.(py|java|cpp|cc|hpp|h|c|cxx|hxx|[cm]?[jt]sx?|vue|css|scss)$", re.I)
+TEST = re.compile(r"(^|/)(tests?/|__tests__/|test_|conftest\.py)|tests?\.(?:py|java|cpp|cc|c)$"
+                  r"|\.(?:test|spec|config)\.|(^|/)(?:vite|vitest|jest|webpack|rollup)\.", re.I)
 
 
 def selection(files, edit, context, create=()):
@@ -38,7 +39,8 @@ def selection(files, edit, context, create=()):
     for name in [*edit, *context]:
         if not SOURCE.fullmatch(safe_name(name)) or name not in files:
             raise ValueError("仅能选择提交中已有的源文件")
-        if name in edit and (TEST.search(name) or name.endswith("IT.java")):
+        if name in edit and (TEST.search(name) or name.endswith("IT.java")
+                             or any(p.startswith(".") for p in name.split("/"))):
             raise ValueError("现有测试文件仅可用作只读上下文")
         value = files[name].decode("utf-8")
         if "\x00" in value or re.search(r"(?i)-----BEGIN .*PRIVATE KEY|sk-[a-z0-9_-]{20,}", value):

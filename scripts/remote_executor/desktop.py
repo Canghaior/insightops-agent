@@ -11,7 +11,7 @@ from tkinter.scrolledtext import ScrolledText
 
 from . import runner, proposal
 from .local import LocalTask
-from .build import Builder, head, snapshot
+from .build import Builder, DOCKER, IMAGES, frontend, head, snapshot
 from .cloud import Cloud, eligible, uid, digest
 from .device import Device
 
@@ -137,9 +137,7 @@ class Desktop:
         self.heading("免登录   /   本机测试")
         self.status.set("本机模式 · 不连接工作台，不调用模型")
         self.repo = self.entry("Git 仓库", browse=True)
-        self.tool = ttk.Combobox(self.line("测试工具"), state="readonly", values=("pytest", "cmake", "maven"))
-        self.tool.pack(fill="x")
-        self.tool.current(0)
+        self.tools()
         self.cache = self.entry("Maven 缓存", str(Path.home() / ".m2/repository"), browse=True)
         ttk.Label(self.page, text="仅在断网 Docker 容器运行可信工程已提交的测试。结果保存在本机。").pack(anchor="w", pady=10)
         actions = self.line()
@@ -148,6 +146,24 @@ class Desktop:
         self.text = ScrolledText(self.page, wrap="word", height=10)
         self.text.pack(fill="both", expand=True, pady=12)
         self.show("")
+
+    def tools(self):
+        row = self.line("工具链")
+        self.tool = ttk.Combobox(row, state="readonly", values=tuple(IMAGES))
+        self.tool.pack(side="left", expand=True, fill="x")
+        self.tool.current(0)
+        self.button(row, "准备前端依赖", self.prepare_frontend)
+
+    def prepare_frontend(self):
+        if not self.repo.get().strip():
+            self.status.set("请先选择前端 Git 仓库")
+            return
+        repo = Path(self.repo.get()).resolve()
+        if not messagebox.askokcancel("准备前端依赖", f"{repo}\n仅根据已提交的 npm 清单与锁文件下载公共依赖，禁用安装脚本。"):
+            return
+        self.tool.set("frontend")
+        self.work(lambda: frontend.prepare(snapshot(repo, head(repo))[0], DOCKER),
+                  lambda tag: self.status.set("依赖已准备 " + tag), "正在准备 npm 依赖…")
 
     def local_test(self):
         if not self.repo.get().strip():
@@ -162,7 +178,7 @@ class Desktop:
                 files, executable = snapshot(repo, rev)
                 folder = ROOT.parent / "local-checks" / uuid.uuid4().hex
                 folder.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-                result = Builder(tool, cache).run(files, executable, folder)
+                result = Builder(tool, cache, files).run(files, executable, folder)
                 (folder / "revision.txt").write_text(rev, encoding="ascii")
                 status = "测试通过" if result["passed"] else "测试未通过，请检查 build.log 和用例报告"
                 return f"{status}\n\n{runner.describe(result)}\n\n提交 {rev}\n记录 {folder}"
@@ -209,9 +225,7 @@ class Desktop:
 
     def scope(self):
         self.repo = self.entry("Git 仓库", browse=True)
-        self.tool = ttk.Combobox(self.line("工具链"), state="readonly", values=("pytest", "cmake", "maven"))
-        self.tool.pack(fill="x")
-        self.tool.current(0)
+        self.tools()
         self.cache = self.entry("Maven 缓存", str(Path.home() / ".m2/repository"), browse=True)
         self.edit = self.entry("可改文件")
         self.create = self.entry("新建文件")
@@ -365,7 +379,9 @@ class Desktop:
             content = patch.read_bytes() if patch.exists() else b""
             if digest(content) != packet["patchSha256"]:
                 raise ValueError()
-            self.show(str(folder) + "\n" + json.dumps(packet, ensure_ascii=False, indent=2) + "\n" + content.decode())
+            issue = folder / "issue.txt"
+            note = issue.read_text(encoding="utf8") + "\n" if issue.is_file() else ""
+            self.show(str(folder) + "\n" + note + json.dumps(packet, ensure_ascii=False, indent=2) + "\n" + content.decode())
             self.preview_hash = digest(raw)
             self.folder = folder
             if not self.cloud:

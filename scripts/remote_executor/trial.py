@@ -8,6 +8,7 @@ from .cloud import canonical
 from .diagnosis import analyze
 
 TARGETS = {
+    "frontend": ("insightops-regression.test.mjs", "使用项目已有测试框架，ES 模块格式，独立测试文件放在根目录。"),
     "pytest": ("test_insightops_regression.py", "使用 pytest，函数名 test_insightops_regression。"),
     "maven": ("src/test/java/InsightOpsRegressionTest.java", "使用 JUnit 5，类名 InsightOpsRegressionTest。"),
     "cmake": ("insightops_regression.cpp", "写出有 main 函数的独立 C++ 测试，声明被测函数，失败返回非零。"),

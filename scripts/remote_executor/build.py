@@ -12,11 +12,14 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from .cloud import canonical, digest
+from . import frontend
 
 IMAGES = {"pytest": "insightops-local-toolchains:20261129",
+          "frontend": frontend.NODE,
           "cmake": "insightops-local-toolchains:20261129",
           "maven": "maven:3.9.11-eclipse-temurin-21"}
 COMMANDS = {
+    "frontend": frontend.COMMAND,
     "pytest": ("PYTHONPATH=/tmp/project:/tmp/project/src python3 -m pytest "
                "-p no:cacheprovider --junitxml=tests.xml"),
     "cmake": ("cmake -S . -B /tmp/build -DBUILD_TESTING=ON && cmake --build /tmp/build -j2 "
@@ -158,15 +161,21 @@ def capture(cmd, name, timeout):
 
 
 class Builder:
-    def __init__(self, tool, cache=None):
+    def __init__(self, tool, cache=None, files=None):
         self.tool = tool
         self.cache = cache
         if tool == "maven" and (not cache or not (cache / "org/apache/maven").is_dir()
                                 or (cache / "settings.xml").exists() or (cache / ".git").exists()):
             raise ValueError("Maven 需要专用的离线依赖缓存")
-        self.image = subprocess.check_output(
-            [*DOCKER, "image", "inspect", IMAGES[tool], "--format", "{{.Id}}"], timeout=20
-        ).decode().strip()
+        tag = frontend.inputs(files)[0] if tool == "frontend" else IMAGES[tool]
+        try:
+            self.image = subprocess.check_output(
+                [*DOCKER, "image", "inspect", tag, "--format", "{{.Id}}"], timeout=20
+            ).decode().strip()
+        except subprocess.CalledProcessError as exc:
+            if tool == "frontend":
+                raise ValueError("请先使用「准备前端依赖」创建当前锁文件对应的本机镜像") from exc
+            raise
         if not re.fullmatch("sha256:[a-f0-9]{64}", self.image):
             raise ValueError("无法冻结镜像")
 

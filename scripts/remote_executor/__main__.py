@@ -13,6 +13,7 @@ import requests
 
 from .build import head, IMAGES
 from .cloud import Cloud, eligible, uid
+from .local import LocalTask
 from .runner import create_branch, execute, publish
 
 
@@ -59,6 +60,7 @@ def configure(cloud, args):
     context = input("额外提供给模型的只读源文件，用分号分隔 > ") if args.edit else ""
     args.context = [p.strip() for p in context.split(";") if p.strip()]
     args.watch = False
+    args.create = []
     args.attempts, args.regression = 1, False
     args.out = Path.home() / ".insightops" / "remote-runs"
 
@@ -84,7 +86,7 @@ def cli(cloud, args):
         raise ValueError("监听报告和指定单个任务版本不能同时使用")
     if not args.watch and not args.version:
         raise ValueError("请用 --version 指定任务版本，或 --watch 监听该报告")
-    if args.context and not args.edit:
+    if args.context and not (args.edit or args.create):
         raise ValueError("--context 只适用于试改")
     repo = args.repo.resolve(strict=True)
     done = set()
@@ -99,9 +101,9 @@ def cli(cloud, args):
             rev = head(repo)
             print(display(json.dumps(task, ensure_ascii=False, indent=2)))
             print("本地仓库", repo, "提交", rev, "工具链", args.tool)
-            if args.edit:
+            if args.edit or args.create:
                 print("将任务说明与下列源码交给 DeepSeek Pro。本次调用使用本机额度。")
-                print("允许试改", args.edit, "只读", args.context)
+                print("允许试改", args.edit, "新建", args.create, "只读", args.context)
                 print("最多调用次数", args.attempts, "独立回归测试", args.regression)
             if input("确认任务、提交和范围后输入 RUN，其余输入跳过 > ") != "RUN":
                 continue
@@ -110,8 +112,10 @@ def cli(cloud, args):
                 print("检测到已有执行记录，请检查目录并使用 submit 重发", folder)
                 continue
             execute(cloud, task, repo, rev, args.tool, folder, args.edit, args.context, args.maven_cache,
-                    attempts=args.attempts, regression=args.regression)
+                    attempts=args.attempts, regression=args.regression, create=args.create)
             preview(folder)
+            if isinstance(cloud, LocalTask):
+                return
             if input("发送上方摘要及补丁至云端？输入 SEND 回传，其余输入只保留本地副本 > ") == "SEND":
                 publish(cloud, folder)
         if not args.watch:
@@ -141,11 +145,28 @@ def main():
     run.add_argument("--tool", choices=IMAGES, required=True)
     run.add_argument("--edit", action="append", default=[], help="授权 DeepSeek 试改一个已跟踪的实现文件，可重复")
     run.add_argument("--context", action="append", default=[], help="允许模型只读的文件，可重复")
+    run.add_argument("--create", action="append", default=[], help="明确授权新建的实现文件，可重复")
     run.add_argument("--maven-cache", type=Path)
     run.add_argument("--attempts", type=int, choices=(1, 2, 3), default=1, help="模型试改总次数上限")
     run.add_argument("--regression", action="store_true", help="生成独立用例，要求原版失败、候选通过")
     run.add_argument("--out", type=Path, default=Path.home() / ".insightops" / "remote-runs")
+    local = commands.add_parser("local", help="本机独立任务，不连接工作台")
+    local.add_argument("--question", required=True)
+    local.add_argument("--repo", type=Path, required=True)
+    local.add_argument("--tool", choices=IMAGES, required=True)
+    local.add_argument("--out", type=Path, default=Path.home() / ".insightops" / "local-runs")
+    local.add_argument("--maven-cache", type=Path, default=Path.home() / ".m2/repository")
+    for flag in ("edit", "context", "create"):
+        local.add_argument("--" + flag, action="append", default=[])
+    local.add_argument("--attempts", type=int, choices=(1, 2, 3), default=1)
+    local.add_argument("--regression", action="store_true")
     args = p.parse_args()
+    if args.action == "local":
+        session = LocalTask(args.question)
+        args.version = args.report = session.task["id"]
+        args.watch = False
+        cli(session, args)
+        return
     if args.action == "branch":
         approved = preview(args.folder)
         if input("核对补丁后输入 BRANCH 创建本机新分支 > ") == "BRANCH":

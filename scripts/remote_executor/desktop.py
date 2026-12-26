@@ -6,10 +6,11 @@ from pathlib import Path
 from queue import Empty, Queue
 from threading import Thread
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 from tkinter.scrolledtext import ScrolledText
 
-from . import runner
+from . import runner, proposal
+from .local import LocalTask
 from .build import Builder, head, snapshot
 from .cloud import Cloud, eligible, uid, digest
 from .device import Device
@@ -110,7 +111,25 @@ class Desktop:
         actions = self.line()
         self.button(actions, "登录并连接", self.connect)
         self.button(actions, "免登录 · 本机测试", self.local_form)
+        self.button(actions, "免登录 · Agent 编程", self.agent_form)
         ttk.Label(self.page, text="仅连接你信任的站点。密码不会保存到磁盘。").pack(anchor="w", pady=12)
+
+    def agent_form(self):
+        self.password.set("")
+        self.mfa.set("")
+        self.folder = None
+        self.heading("本机 Agent   /   DeepSeek Pro")
+        self.status.set("不连接工作台 · 确认后仅发送任务和授权源码到 DeepSeek")
+        self.question = self.entry("编程需求")
+        self.scope()
+        row = self.line()
+        self.button(row, "检查并试改", self.start)
+        self.button(row, "打开本机记录", self.open_record)
+        self.button(row, "创建本机分支", self.branch)
+        self.button(row, "返回登录", self.form)
+        self.text = ScrolledText(self.page, wrap="word", height=9, padx=10, pady=8)
+        self.text.pack(fill="both", expand=True, pady=8)
+        self.show("仅在隔离副本中改动。可以同时指定多个模块的可改路径和新文件路径。")
 
     def local_form(self):
         self.password.set("")
@@ -178,21 +197,7 @@ class Desktop:
         self.choice = ttk.Combobox(self.line("就绪任务"), state="readonly")
         self.choice.pack(fill="x")
         self.choice.bind("<<ComboboxSelected>>", self.choose)
-        self.repo = self.entry("Git 仓库", browse=True)
-        self.tool = ttk.Combobox(self.line("工具链"), state="readonly", values=("pytest", "cmake", "maven"))
-        self.tool.pack(fill="x")
-        self.tool.current(0)
-        self.cache = self.entry("Maven 缓存", str(Path.home() / ".m2/repository"), browse=True)
-        self.edit = self.entry("可改文件")
-        self.context = self.entry("只读文件")
-        options = self.line("最多试改次数")
-        self.limit = ttk.Combobox(options, values=("1", "2", "3"), width=4, state="readonly")
-        self.limit.current(0)
-        self.limit.pack(side="left")
-        self.regression = tk.BooleanVar()
-        ttk.Checkbutton(options, text="生成隔离回归用例，要求原版失败、候选通过",
-                        variable=self.regression).pack(side="left", padx=12)
-        ttk.Label(self.page, text="使用相对路径，多个文件用分号分隔。可改文件留空时仅测试。").pack(anchor="w")
+        self.scope()
         row = self.line()
         self.button(row, "检查并执行", self.start)
         self.button(row, "回传已预览的结果", self.send)
@@ -201,6 +206,24 @@ class Desktop:
         self.text = ScrolledText(self.page, wrap="word", height=9, padx=10, pady=8)
         self.text.pack(fill="both", expand=True, pady=8)
         self.reports()
+
+    def scope(self):
+        self.repo = self.entry("Git 仓库", browse=True)
+        self.tool = ttk.Combobox(self.line("工具链"), state="readonly", values=("pytest", "cmake", "maven"))
+        self.tool.pack(fill="x")
+        self.tool.current(0)
+        self.cache = self.entry("Maven 缓存", str(Path.home() / ".m2/repository"), browse=True)
+        self.edit = self.entry("可改文件")
+        self.create = self.entry("新建文件")
+        self.context = self.entry("只读文件")
+        options = self.line("最多试改次数")
+        self.limit = ttk.Combobox(options, values=("1", "2", "3"), width=4, state="readonly")
+        self.limit.current(0)
+        self.limit.pack(side="left")
+        self.regression = tk.BooleanVar()
+        ttk.Checkbutton(options, text="生成隔离回归用例，要求原版失败、候选通过",
+                        variable=self.regression).pack(side="left", padx=12)
+        ttk.Label(self.page, text="路径相对 Git 根目录，用 / 分隔目录，多个文件用分号分隔。").pack(anchor="w")
 
     def show(self, value):
         self.text.configure(state="normal")
@@ -226,6 +249,7 @@ class Desktop:
         self.choice.set("")
         self.choice["values"] = ()
         self.edit.set("")
+        self.create.set("")
         self.context.set("")
         self.show("")
 
@@ -249,36 +273,59 @@ class Desktop:
         self.task = self.items[self.choice.current()]
         self.folder = None
         self.edit.set("")
+        self.create.set("")
         self.context.set("")
         self.tool.set("maven" if self.task.get("engineeringBaselineId") else "pytest")
         self.show(json.dumps(self.task["fields"], ensure_ascii=False, indent=2))
 
     def start(self):
-        if not self.task or not self.repo.get().strip() or self.device.version or not self.choice.get():
+        local = self.cloud is None
+        if not self.repo.get().strip() or (not local and
+                (not self.task or self.device.version or not self.choice.get())):
             self.status.set("请选择任务与仓库，先释放已领取的任务")
             return
-        task = self.task
+        try:
+            session = LocalTask(self.question.get()) if local else self.cloud
+        except ValueError as exc:
+            self.status.set(str(exc))
+            return
+        task = session.task if local else self.task
         repo = Path(self.repo.get()).resolve()
         tool, cache = self.tool.get(), Path(self.cache.get())
         edit, context = fields(self.edit.get()), fields(self.context.get())
-        limit = int(self.limit.get()) if edit else 1
-        regression = bool(edit and self.regression.get())
-        folder = ROOT / uid(task["id"])
+        create = fields(self.create.get())
+        if local and not (edit or create):
+            self.status.set("请先填写可改或新建的文件路径")
+            return
+        limit = int(self.limit.get()) if edit or create else 1
+        regression = bool((edit or create) and self.regression.get())
+        folder = (ROOT.parent / "local-runs" if local else ROOT) / uid(task["id"])
         if (folder / "packet.json").exists():
             self.preview(folder)
             return
         def confirm(rev):
             detail = f"{task['fields']['question']}\n{tool} · {repo}\n{rev}\n"
-            detail += (f"将任务和以下文件发给 DeepSeek Pro\n试改 {edit}\n只读 {context}" if edit else "只跑基线测试")
-            if edit:
+            detail += (f"将任务和以下文件发给 DeepSeek Pro\n试改 {edit}\n新建 {create}\n只读 {context}"
+                       if edit or create else "只跑基线测试")
+            if edit or create:
                 detail += f"\n最多调用 {limit} 次，独立回归用例{'开启' if regression else '关闭'}"
             if not messagebox.askokcancel("确认本机执行范围", detail):
                 return
+            if (edit or create) and not proposal.configured_key(False):
+                key = simpledialog.askstring("DeepSeek Pro", "输入本次会话的 API Key，退出后清除", show="*")
+                if not key:
+                    return
+                proposal.session_key = key.strip()
+            self.folder = None
             def run():
+                if local:
+                    runner.execute(session, task, repo, rev, tool, folder, edit, context, cache,
+                                   progress=self.notify, attempts=limit, regression=regression, create=create)
+                    return folder
                 self.device.progress("CLAIM", task["id"])
                 try:
                     runner.execute(self.cloud, task, repo, rev, tool, folder, edit, context, cache,
-                                   progress=self.device.progress, attempts=limit, regression=regression)
+                                   progress=self.device.progress, attempts=limit, regression=regression, create=create)
                     self.device.progress("REVIEW")
                     return folder
                 except Exception:
@@ -288,12 +335,14 @@ class Desktop:
         self.work(lambda: head(repo), confirm)
 
     def open_record(self):
-        if self.device.version:
+        if self.device and self.device.version:
             self.status.set("先回传或释放当前任务")
             return
-        path = filedialog.askdirectory(initialdir=ROOT if ROOT.is_dir() else Path.home())
+        root = ROOT if self.cloud else ROOT.parent / "local-runs"
+        path = filedialog.askdirectory(initialdir=root if root.is_dir() else Path.home())
         if path:
-            self.reset()
+            if self.cloud:
+                self.reset()
             self.preview(Path(path))
 
     def preview(self, folder):
@@ -301,7 +350,7 @@ class Desktop:
         try:
             raw = (folder / "packet.json").read_bytes()
             packet = json.loads(raw)
-            if packet["identity"] != self.cloud.identity():
+            if packet["identity"] != (self.cloud.identity() if self.cloud else {"origin": "local"}):
                 raise ValueError()
             patch = folder / "candidate.patch"
             content = patch.read_bytes() if patch.exists() else b""
@@ -310,6 +359,9 @@ class Desktop:
             self.show(str(folder) + "\n" + json.dumps(packet, ensure_ascii=False, indent=2) + "\n" + content.decode())
             self.preview_hash = digest(raw)
             self.folder = folder
+            if not self.cloud:
+                self.status.set("已保存在本机，请检查结果和补丁" if content else "没有可交付的补丁，请检查测试与诊断")
+                return
             self.status.set("已回传" if (folder / "receipt.json").exists() else "请复核测试结果和补丁，确认后回传")
         except (ValueError, KeyError, OSError, TypeError):
             self.status.set("记录不完整、摘要不符或账号不匹配")

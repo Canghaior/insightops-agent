@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 
 import requests
@@ -13,12 +14,27 @@ from .build import git, materialize, safe_name
 from .cloud import canonical
 
 MODEL = "deepseek-v4-pro"
+session_key = ""
 SOURCE = re.compile(r".+\.(py|java|cpp|cc|hpp|h|c|cxx|hxx)$", re.I)
 TEST = re.compile(r"(^|/)(tests?/|test_|conftest\.py)|tests?\.(?:py|java|cpp|cc|c)$", re.I)
 
 
-def selection(files, edit, context):
+def selection(files, edit, context, create=()):
     chosen = {}
+    writable = [*edit, *create]
+    if len({n.casefold() for n in [*writable, *context]}) != len(writable) + len(context):
+        raise ValueError("授权文件重复或权限冲突")
+    known = {p.casefold(): p for p in files}
+    for name in create:
+        if (not SOURCE.fullmatch(safe_name(name)) or TEST.search(name) or name.endswith("IT.java")
+                or any(part.startswith(".") or part.lower() in {"node_modules", "target", "dist"}
+                       for part in name.split("/"))):
+            raise ValueError("只能新增明确授权的实现源码")
+        key = name.casefold()
+        if (key in known or any(k.startswith(key + "/") or key.startswith(k + "/") for k in known)):
+            raise ValueError("新增路径与已有文件或目录冲突")
+        known[key] = name
+        chosen[name] = None
     for name in [*edit, *context]:
         if not SOURCE.fullmatch(safe_name(name)) or name not in files:
             raise ValueError("仅能选择提交中已有的源文件")
@@ -28,22 +44,26 @@ def selection(files, edit, context):
         if "\x00" in value or re.search(r"(?i)-----BEGIN .*PRIVATE KEY|sk-[a-z0-9_-]{20,}", value):
             raise ValueError("所选源码可能包含密钥或二进制内容")
         chosen[name] = value
-    if not edit or len(chosen) > 12 or len(canonical(chosen)) > 64000:
+    if not writable or len(chosen) > 12 or len(canonical(chosen)) > 64000:
         raise ValueError("请指定至少一份允许试改的文件，至多 12 份共 64 KB")
     return chosen
 
 
-def configured_key():
+def configured_key(interactive=True):
+    if session_key:
+        return session_key
     if os.getenv("DEEPSEEK_API_KEY"):
         return os.environ["DEEPSEEK_API_KEY"]
     # Read one value from the installed workbench. Never load the selected project's .env.
     path = Path(__file__).resolve().parents[2] / ".env"
-    if path.is_file() and not path.is_symlink():
+    if not getattr(sys, "frozen", False) and path.is_file() and not path.is_symlink():
         for line in path.read_text(encoding="utf-8-sig").splitlines():
             key, sep, value = line.partition("=")
             if sep and key.strip() == "DEEPSEEK_API_KEY" and value.strip():
                 return value.strip().strip("'\"")
-    return getpass.getpass("本机 DeepSeek API Key（不保存）: ")
+    if interactive and sys.stdin is not None and sys.stdin.isatty():
+        return getpass.getpass("本机 DeepSeek API Key（不保存）: ")
+    return ""
 
 
 def propose(task, chosen, edit, folder, feedback=None, test_target=None):
@@ -56,12 +76,19 @@ def propose(task, chosen, edit, folder, feedback=None, test_target=None):
         '只处理任务范围内的实现，保持现有行为及测试，不得修改测试、构建或安全设置，不可增加外部访问。'
         '每处 old 必须精确唯一，按顺序替换。无法安全完成就返回空数组。')
     data = dict(task=task["fields"], writable=edit, sources=chosen)
+    new_files = [n for n, content in chosen.items() if content is None]
+    if new_files:
+        data["create"] = new_files
+        system += ("可以同时修改多个模块。create 列表中的路径必须新增，每个路径恰好一项，"
+                   "old 必须为空字符串，new 必须是完整文件内容。其他文件不允许使用空 old。")
     if feedback:
         data["previousAttempt"] = feedback
         system += "根据前次失败摘要重新修改最初版本，old 仍须匹配最初源码。"
     if test_target:
         system += ("额外输出 JSON 字段 regression，值为独立的回归测试源码字符串。"
                    "它只在临时目录验证，不改已有测试。必须在原实现断言失败，在新实现通过。"
+                   "两版必须都能编译并收集测试。只能通过原版已有接口验证，禁止导入或直接引用新增文件、"
+                   "新增函数或类。必须用业务值断言复现，不能依赖导入、编译或环境错误。"
                    "禁止文件、网络、子进程访问，禁止修改项目状态或测试发现机制。" + test_target)
     payload = {"model": MODEL, "thinking": {"type": "disabled"}, "max_tokens": 4096,
                "response_format": {"type": "json_object"}, "messages": [
@@ -97,25 +124,37 @@ def apply_edits(files, edit, changes):
     if not isinstance(changes, list) or not 1 <= len(changes) <= 20:
         raise ValueError("无可用修改或超出单次试改上限")
     result = dict(files)
+    create = set(edit).difference(files)
+    if create:
+        selection(files, [], [], sorted(create))
     for item in changes:
         path, old, new = item["path"], item["old"], item["new"]
-        if (path not in edit or not isinstance(old, str) or not old or not isinstance(new, str)
-                or "\x00" in new or result[path].count(old.encode()) != 1):
+        if path not in edit or not isinstance(new, str) or "\x00" in new:
+            raise ValueError("补丁写入越界")
+        if path in create:
+            if path in result or old != "" or not new.strip():
+                raise ValueError("新增文件必须提供唯一的完整内容")
+            result[path] = new.encode()
+        elif not isinstance(old, str) or not old or result[path].count(old.encode()) != 1:
             raise ValueError("修改超出授权范围或原文不唯一")
-        result[path] = result[path].replace(old.encode(), new.encode(), 1)
+        else:
+            result[path] = result[path].replace(old.encode(), new.encode(), 1)
         if len(result[path]) > 128000:
             raise ValueError("文件超过试改上限")
+    if create.difference(result):
+        raise ValueError("候选未完整创建指定文件")
     if result == files:
         raise ValueError("没有实际改动")
     return result
 
 
 def make_patch(files, candidate, executable):
-    changed = {k for k in files if files[k] != candidate[k]}
+    changed = {k for k in candidate if files.get(k) != candidate[k]}
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         for side, tree in (("a", files), ("b", candidate)):
-            materialize(root / side, {k: tree[k] for k in changed}, executable)
+            (root / side).mkdir()
+            materialize(root / side, {k: tree[k] for k in changed if k in tree}, executable)
         try:
             git(root, "-c", "core.autocrlf=false", "diff", "--no-index", "--no-prefix",
                 "--no-ext-diff", "--no-textconv", "--no-renames", "--", "a", "b")

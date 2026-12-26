@@ -152,6 +152,23 @@ class ExecutorTest(unittest.TestCase):
                 proposal.apply_edits(files, ["main.py"], [dict(path=path, old=old, new="x")])
         self.assertEqual(files["main.py"], b"a+a")
 
+    def test_multi_module_new_files_and_exact_paths(self):
+        files = {"cart/a.py": b"n=1\n", "api/b.py": b"v=2\n"}
+        create = ["rates/c.py"]
+        self.assertIsNone(proposal.selection(files, list(files), [], create)["rates/c.py"])
+        changes = [dict(path="cart/a.py", old="1", new="2"),
+                   dict(path="api/b.py", old="2", new="3"),
+                   dict(path=create[0], old="", new="fee=1\n")]
+        new = proposal.apply_edits(files, list(files) + create, changes)
+        self.assertIn(b"new file", proposal.make_patch(files, new, set()))
+        self.assertIn(b"new file", proposal.make_patch({}, {"a.py": b"x=0\n"}, set()))
+        for path in ("CART/A.py", "../foo.py", ".git/a.py", "tests/x.py", "cart/a.py/new.py"):
+            with self.assertRaises(ValueError):
+                proposal.selection(files, [], [], [path])
+        for bad in (changes[:-1], changes + changes[-1:], changes + [dict(path="x.py", old="", new="bad")]):
+            with self.assertRaises(ValueError):
+                proposal.apply_edits(files, list(files) + create, bad)
+
     def test_no_zero_test_or_missing_test_success(self):
         before = build.reports(archive(b'<testsuite><testcase name="one"/><testcase name="two"/></testsuite>'))
         after = build.reports(archive(b'<testsuite><testcase name="one"><skipped/></testcase></testsuite>'))

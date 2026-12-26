@@ -73,13 +73,18 @@ def save(folder, identity, task, rev, tool, first, second, reason, patch):
 
 
 def execute(cloud, task, repo, rev, tool, folder, edit=(), context=(), cache=None,
-            progress=lambda stage: None, attempts=1, regression=False):
-    if attempts not in (1, 2, 3) or ((attempts != 1 or regression) and not edit):
+            progress=lambda stage: None, attempts=1, regression=False, create=()):
+    if attempts not in (1, 2, 3) or ((attempts != 1 or regression) and not (edit or create)):
         raise ValueError("请指定试改范围，尝试次数限 1 到 3 次")
     check_task(cloud, task)
     files, executable = snapshot(repo, rev)
     cloud.check_baseline(task, tool, files)
-    chosen = proposal.selection(files, edit, context) if edit else None
+    chosen = proposal.selection(files, edit, context, create) if edit or create else None
+    for name in create:
+        path = repo / name
+        if path.exists() or path.is_symlink() or not path.resolve().is_relative_to(repo.resolve()):
+            raise ValueError("本机已有同名文件或新增路径不属于该仓库")
+    edit = [*edit, *create]
     folder.mkdir(mode=0o700, parents=True, exist_ok=False)
     print("本次运行目录", folder)
     (folder / "task.json").write_bytes(canonical(task))

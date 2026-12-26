@@ -59,6 +59,7 @@ def configure(cloud, args):
     context = input("额外提供给模型的只读源文件，用分号分隔 > ") if args.edit else ""
     args.context = [p.strip() for p in context.split(";") if p.strip()]
     args.watch = False
+    args.attempts, args.regression = 1, False
     args.out = Path.home() / ".insightops" / "remote-runs"
 
 
@@ -101,13 +102,15 @@ def cli(cloud, args):
             if args.edit:
                 print("将任务说明与下列源码交给 DeepSeek Pro。本次调用使用本机额度。")
                 print("允许试改", args.edit, "只读", args.context)
+                print("最多调用次数", args.attempts, "独立回归测试", args.regression)
             if input("确认任务、提交和范围后输入 RUN，其余输入跳过 > ") != "RUN":
                 continue
             folder = args.out.resolve() / version
             if (folder / "packet.json").exists():
                 print("检测到已有执行记录，请检查目录并使用 submit 重发", folder)
                 continue
-            execute(cloud, task, repo, rev, args.tool, folder, args.edit, args.context, args.maven_cache)
+            execute(cloud, task, repo, rev, args.tool, folder, args.edit, args.context, args.maven_cache,
+                    attempts=args.attempts, regression=args.regression)
             preview(folder)
             if input("发送上方摘要及补丁至云端？输入 SEND 回传，其余输入只保留本地副本 > ") == "SEND":
                 publish(cloud, folder)
@@ -139,6 +142,8 @@ def main():
     run.add_argument("--edit", action="append", default=[], help="授权 DeepSeek 试改一个已跟踪的实现文件，可重复")
     run.add_argument("--context", action="append", default=[], help="允许模型只读的文件，可重复")
     run.add_argument("--maven-cache", type=Path)
+    run.add_argument("--attempts", type=int, choices=(1, 2, 3), default=1, help="模型试改总次数上限")
+    run.add_argument("--regression", action="store_true", help="生成独立用例，要求原版失败、候选通过")
     run.add_argument("--out", type=Path, default=Path.home() / ".insightops" / "remote-runs")
     args = p.parse_args()
     if args.action == "branch":

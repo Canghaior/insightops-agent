@@ -102,7 +102,7 @@ def materialize(root, files, executable):
 
 def reports(raw):
     """Do not extract container archives into the host filesystem."""
-    cases, skipped, failed = [], 0, 0
+    cases, skipped, failures = [], 0, []
     with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as archive:
         for member in archive:
             if not member.isfile() or member.size > 2 * 1024**2:
@@ -120,8 +120,9 @@ def reports(raw):
                 if not case.get("name"):
                     raise ValueError("用例无标识")
                 cases.append([case.get("classname", ""), case.get("name")])
-                failed += int(any(case.find(k) is not None for k in ("error", "failure")))
-    return dict(cases=cases, executed=len(cases), skipped=skipped, failed=failed)
+                if any(case.find(k) is not None for k in ("error", "failure")):
+                    failures.append(cases[-1])
+    return dict(cases=cases, executed=len(cases), skipped=skipped, failed=len(failures), failures=failures)
 
 
 def same_tests(base, trial):

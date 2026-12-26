@@ -46,7 +46,7 @@ def configured_key():
     return getpass.getpass("本机 DeepSeek API Key（不保存）: ")
 
 
-def propose(task, chosen, edit, folder):
+def propose(task, chosen, edit, folder, feedback=None, test_target=None):
     key = configured_key()
     if not key:
         raise ValueError("没有配置 DeepSeek API Key")
@@ -55,11 +55,18 @@ def propose(task, chosen, edit, folder):
         '只输出 JSON 对象 {"edits":[{"path":"可写文件名","old":"唯一连续原文","new":"替换文本"}]}。'
         '只处理任务范围内的实现，保持现有行为及测试，不得修改测试、构建或安全设置，不可增加外部访问。'
         '每处 old 必须精确唯一，按顺序替换。无法安全完成就返回空数组。')
+    data = dict(task=task["fields"], writable=edit, sources=chosen)
+    if feedback:
+        data["previousAttempt"] = feedback
+        system += "根据前次失败摘要重新修改最初版本，old 仍须匹配最初源码。"
+    if test_target:
+        system += ("额外输出 JSON 字段 regression，值为独立的回归测试源码字符串。"
+                   "它只在临时目录验证，不改已有测试。必须在原实现断言失败，在新实现通过。"
+                   "禁止文件、网络、子进程访问，禁止修改项目状态或测试发现机制。" + test_target)
     payload = {"model": MODEL, "thinking": {"type": "disabled"}, "max_tokens": 4096,
                "response_format": {"type": "json_object"}, "messages": [
                    {"role": "system", "content": system},
-                   {"role": "user", "content": canonical(dict(task=task["fields"], writable=edit,
-                                                               sources=chosen)).decode()}]}
+                   {"role": "user", "content": canonical(data).decode()}]}
     with requests.Session() as http:
         http.trust_env = False
         r = http.post("https://api.deepseek.com/chat/completions", json=payload,
@@ -77,7 +84,13 @@ def propose(task, chosen, edit, folder):
     print(json.dumps(metrics))
     if reply.get("model") != MODEL or reply["choices"][0]["finish_reason"] != "stop":
         raise ValueError("服务返回模型或完成状态与请求不符，停止试改")
-    return json.loads(reply["choices"][0]["message"]["content"])["edits"]
+    result = json.loads(reply["choices"][0]["message"]["content"])
+    if test_target:
+        source = result.get("regression")
+        if not isinstance(source, str) or not source.strip() or len(source.encode()) > 16000 or "\0" in source:
+            raise ValueError("未得到有效的独立回归用例")
+        (folder / "regression.txt").write_bytes(source.encode())
+    return result["edits"]
 
 
 def apply_edits(files, edit, changes):

@@ -143,6 +143,13 @@ class Desktop:
         self.cache = self.entry("Maven 缓存", str(Path.home() / ".m2/repository"), browse=True)
         self.edit = self.entry("可改文件")
         self.context = self.entry("只读文件")
+        options = self.line("最多试改次数")
+        self.limit = ttk.Combobox(options, values=("1", "2", "3"), width=4, state="readonly")
+        self.limit.current(0)
+        self.limit.pack(side="left")
+        self.regression = tk.BooleanVar()
+        ttk.Checkbutton(options, text="生成隔离回归用例，要求原版失败、候选通过",
+                        variable=self.regression).pack(side="left", padx=12)
         ttk.Label(self.page, text="使用相对路径，多个文件用分号分隔。可改文件留空时仅测试。").pack(anchor="w")
         row = self.line()
         self.button(row, "检查并执行", self.start)
@@ -212,6 +219,8 @@ class Desktop:
         repo = Path(self.repo.get()).resolve()
         tool, cache = self.tool.get(), Path(self.cache.get())
         edit, context = fields(self.edit.get()), fields(self.context.get())
+        limit = int(self.limit.get()) if edit else 1
+        regression = bool(edit and self.regression.get())
         folder = ROOT / uid(task["id"])
         if (folder / "packet.json").exists():
             self.preview(folder)
@@ -219,13 +228,15 @@ class Desktop:
         def confirm(rev):
             detail = f"{task['fields']['question']}\n{tool} · {repo}\n{rev}\n"
             detail += (f"将任务和以下文件发给 DeepSeek Pro\n试改 {edit}\n只读 {context}" if edit else "只跑基线测试")
+            if edit:
+                detail += f"\n最多调用 {limit} 次，独立回归用例{'开启' if regression else '关闭'}"
             if not messagebox.askokcancel("确认本机执行范围", detail):
                 return
             def run():
                 self.device.progress("CLAIM", task["id"])
                 try:
                     runner.execute(self.cloud, task, repo, rev, tool, folder, edit, context, cache,
-                                   progress=self.device.progress)
+                                   progress=self.device.progress, attempts=limit, regression=regression)
                     self.device.progress("REVIEW")
                     return folder
                 except Exception:

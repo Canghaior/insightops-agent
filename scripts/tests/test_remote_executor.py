@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from remote_executor import build, cloud, proposal, runner
+from remote_executor import build, cloud, proposal, runner, trial
 
 
 def task():
@@ -42,6 +42,57 @@ class ExecutorTest(unittest.TestCase):
         for url in ("http://remote.com", "https://u:p@host", "https://host/path", "file:///tmp"):
             with self.assertRaises(ValueError):
                 cloud.Cloud(url)
+
+    def test_regression_requires_extra_failure_without_original_failures(self):
+        old = ["a", "old"]
+        new = ["a", "new"]
+        first = dict(cases=[old], skipped=0)
+        red = dict(cases=[old, new], skipped=0, failed=1, failures=[new], exitCode=1)
+        self.assertTrue(trial.reproduced(first, red))
+        for updates in (dict(failures=[old]), dict(cases=[new]), dict(exitCode=0), dict(skipped=1)):
+            self.assertFalse(trial.reproduced(first, {**red, **updates}))
+        with self.assertRaises(ValueError):
+            trial.add_test({"Test_InsightOps_regression.py": b""}, "pytest", [], b"")
+
+    def test_retry_uses_original_files_and_freezes_regression(self):
+        old, new = ["a", "old"], ["a", "new"]
+        first = dict(cases=[old], skipped=0, passed=True, failed=0, exitCode=0)
+        red = dict(cases=[old, new], skipped=0, passed=False, failed=1, failures=[new], exitCode=1)
+        green = {**first, "cases": [old, new]}
+        builder = MagicMock(tool="pytest")
+        builder.run.side_effect = [first, red, red, first, green]
+        def generate(task, chosen, edit, output, feedback, test_target):
+            if feedback:
+                self.assertIsNone(test_target)
+                self.assertIn("固定", feedback["reason"])
+            else:
+                (output / "regression.txt").write_bytes(b"fixed")
+            (output / "model.json").write_bytes(cloud.canonical(
+                dict(requested=proposal.MODEL, returned=proposal.MODEL)))
+            return [dict(path="x.py", old="0", new="2" if feedback else "1")]
+        stages = []
+        with patch.object(proposal, "propose", side_effect=generate):
+            _, diff, problem = trial.repair(self.job, {"x.py": b"x=0\n"}, set(), builder, self.root,
+                                            {}, ["x.py"], first, 2, True, stages.append)
+        self.assertFalse(problem)
+        self.assertIn(b"+x=2", diff)
+        self.assertEqual(1, stages.count("RETRY"))
+        self.assertEqual(builder.run.call_args.args[0]["test_insightops_regression.py"], b"fixed")
+
+    def test_retry_stops_at_configured_limit(self):
+        first = dict(cases=[["a", "old"]], skipped=0, passed=True, failed=0, exitCode=0)
+        builder = MagicMock(tool="pytest")
+        builder.run.return_value = {**first, "passed": False, "exitCode": 1, "failed": 1}
+        def generate(task, chosen, edit, output, **kw):
+            (output / "model.json").write_bytes(cloud.canonical(
+                dict(requested=proposal.MODEL, returned=proposal.MODEL)))
+            return [dict(path="x.py", old="0", new="1")]
+        with patch.object(proposal, "propose", side_effect=generate) as mocked:
+            _, diff, problem = trial.repair(self.job, {"x.py": b"x=0\n"}, set(), builder,
+                                            self.root, {}, ["x.py"], first, 3, False, lambda _: None)
+        self.assertEqual(3, mocked.call_count)
+        self.assertFalse(diff)
+        self.assertIn("上限", problem)
 
     def test_redirect_does_not_send_secret(self):
         response = MagicMock(status_code=307)

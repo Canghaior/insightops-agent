@@ -8,8 +8,8 @@ import uuid
 
 import requests
 
-from . import proposal
-from .build import Builder, git, head, same_tests, snapshot
+from . import proposal, trial
+from .build import Builder, git, head, snapshot
 from .cloud import canonical, digest, uid
 
 
@@ -34,7 +34,14 @@ def save(folder, identity, task, rev, tool, first, second, reason, patch):
         details.append("候选 " + describe(second))
     if reason:
         details.append(reason)
-    if (folder / "model.json").is_file():
+    if (folder / "attempts.json").is_file():
+        attempts = json.loads((folder / "attempts.json").read_bytes())
+        for row in attempts:
+            details.append(f'第 {row["attempt"]} 次请求 {row["requested"]}，返回 {row["returned"]}，'
+                           f'估算人民币 {row["estimatedCny"]}。{row["problem"]}')
+        if patch and attempts[-1]["regression"]:
+            details.append("独立回归用例已在原提交复现问题，在候选版本通过。用例保留在本机。")
+    elif (folder / "model.json").is_file():
         model = json.loads((folder / "model.json").read_bytes())
         details.append(f'请求 {model["requested"]}，返回 {model["returned"]}，'
                        f'估算人民币 {model.get("estimatedCny", "未知")}')
@@ -66,7 +73,9 @@ def save(folder, identity, task, rev, tool, first, second, reason, patch):
 
 
 def execute(cloud, task, repo, rev, tool, folder, edit=(), context=(), cache=None,
-            progress=lambda stage: None):
+            progress=lambda stage: None, attempts=1, regression=False):
+    if attempts not in (1, 2, 3) or ((attempts != 1 or regression) and not edit):
+        raise ValueError("请指定试改范围，尝试次数限 1 到 3 次")
     check_task(cloud, task)
     files, executable = snapshot(repo, rev)
     cloud.check_baseline(task, tool, files)
@@ -86,20 +95,13 @@ def execute(cloud, task, repo, rev, tool, folder, edit=(), context=(), cache=Non
         elif first["executed"] != len(set(map(tuple, first["cases"]))):
             reason = "基线有重复的用例标识，无法逐项核对，未试改。"
         elif edit:
-            check_task(cloud, task)
-            if head(repo) != rev:
-                raise ValueError("仓库已更新")
-            progress("PROPOSE")
-            changes = proposal.propose(task, chosen, edit, folder)
-            candidate = proposal.apply_edits(files, edit, changes)
-            trial = proposal.make_patch(files, candidate, executable)
-            (folder / "trial.diff").write_bytes(trial)
-            progress("TEST")
-            second = builder.run(candidate, executable, folder / "candidate")
-            if not second["passed"] or not same_tests(first, second):
-                reason = "候选失败、缺少原用例或用例标识重复。试改仅保存在本机。"
-            else:
-                patch = trial
+            def guard(stage):
+                check_task(cloud, task)
+                if head(repo) != rev:
+                    raise ValueError("仓库已更新")
+                progress(stage)
+            second, patch, reason = trial.repair(
+                task, files, executable, builder, folder, chosen, edit, first, attempts, regression, guard)
     except (ValueError, RuntimeError, KeyError, IndexError, TypeError, OSError,
             subprocess.SubprocessError, requests.RequestException) as err:
         # Never forward raw exceptions, headers, local paths or build logs to the cloud.

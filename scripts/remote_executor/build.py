@@ -16,9 +16,11 @@ from . import frontend
 
 IMAGES = {"pytest": "insightops-local-toolchains:20261129",
           "frontend": frontend.NODE,
+          "browser": frontend.BROWSER,
           "cmake": "insightops-local-toolchains:20261129",
           "maven": "maven:3.9.11-eclipse-temurin-21"}
 COMMANDS = {
+    "browser": frontend.BROWSER_COMMAND,
     "frontend": frontend.COMMAND,
     "pytest": ("PYTHONPATH=/tmp/project:/tmp/project/src python3 -m pytest "
                "-p no:cacheprovider --junitxml=tests.xml"),
@@ -103,11 +105,19 @@ def materialize(root, files, executable):
         target.chmod(0o755 if name in executable else 0o644)
 
 
-def reports(raw):
+def reports(raw, screenshots=None):
     """Do not extract container archives into the host filesystem."""
     cases, skipped, failures = [], 0, []
     with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as archive:
         for member in archive:
+            if screenshots is not None and member.name in ("desktop.png", "mobile.png"):
+                if not member.isfile() or member.size > 5 * 1024**2:
+                    raise ValueError("截图格式或大小异常")
+                data = archive.extractfile(member).read()
+                if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+                    raise ValueError("截图不是 PNG")
+                (screenshots / member.name).write_bytes(data)
+                continue
             if not member.isfile() or member.size > 2 * 1024**2:
                 raise ValueError("测试记录格式或大小不合规")
             xml = archive.extractfile(member).read().decode("utf-8-sig")
@@ -168,12 +178,14 @@ class Builder:
                                 or (cache / "settings.xml").exists() or (cache / ".git").exists()):
             raise ValueError("Maven 需要专用的离线依赖缓存")
         tag = frontend.inputs(files)[0] if tool == "frontend" else IMAGES[tool]
+        if tool == "browser":
+            tag = frontend.browser_inputs(files)[0]
         try:
             self.image = subprocess.check_output(
                 [*DOCKER, "image", "inspect", tag, "--format", "{{.Id}}"], timeout=20
             ).decode().strip()
         except subprocess.CalledProcessError as exc:
-            if tool == "frontend":
+            if tool in ("frontend", "browser"):
                 raise ValueError("请先使用「准备前端依赖」创建当前锁文件对应的本机镜像") from exc
             raise
         if not re.fullmatch("sha256:[a-f0-9]{64}", self.image):
@@ -201,11 +213,16 @@ class Builder:
             # All shell text is fixed here. Neither task/model text nor paths are interpolated.
             pattern = ("-path '*/target/surefire-reports/TEST-*.xml'" if self.tool == "maven"
                        else "-path './tests.xml'")
-            script = ("set -e; mkdir /tmp/project; cd /tmp/project; cp -R /source/. .; "
-                      "chmod -R u+w .; rm -f ./tests.xml; "
+            setup = ("set -e; mkdir /tmp/project; cd /tmp/project; cp -R /source/. .; "
+                     "chmod -R u+w .; rm -f ./tests.xml; ")
+            script = (setup +
                       "find . -type f -path '*/target/surefire-reports/TEST-*.xml' -delete; "
                       "code=0; ( " + COMMANDS[self.tool] + " ) >&2 || code=$?; "
                       "find . -type f " + pattern + " -print0 | tar --null -T - -cf -; exit $code")
+            if self.tool == "browser":
+                script = (setup
+                          + "code=0; ( " + COMMANDS["browser"] + " ) >&2 || code=$?; "
+                          + "cd /tmp; tar -cf - browser.xml desktop.png mobile.png; exit $code")
             args.extend(["--entrypoint", "/bin/sh", self.image, "-c", script])
             code, raw, log = capture(args, name, 300)
         (output / "build.log").write_bytes(log)
@@ -215,8 +232,12 @@ class Builder:
         try:
             if len(raw) > 12 * 1024**2:
                 raise ValueError("测试报告超过上限")
-            result.update(reports(raw))
-        except (ValueError, ET.ParseError, tarfile.TarError):
+            result.update(reports(raw, output if self.tool == "browser" else None))
+            if self.tool == "browser":
+                if sorted(result["cases"]) != [["browser", "desktop"], ["browser", "mobile"]]:
+                    raise ValueError("缺少双视口浏览器结果")
+                result["screenshots"] = {p: digest((output / p).read_bytes()) for p in ("desktop.png", "mobile.png")}
+        except (ValueError, FileNotFoundError, ET.ParseError, tarfile.TarError):
             result["invalidEvidence"] = True
         result["passed"] = (code == 0 and result["executed"] > 0 and result["failed"] == 0
                             and not result.get("invalidEvidence", False))

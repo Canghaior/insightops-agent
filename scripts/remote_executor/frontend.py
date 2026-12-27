@@ -8,6 +8,14 @@ import tempfile
 from .cloud import digest
 
 NODE = "node:24-bookworm-slim"
+BROWSER = "mcr.microsoft.com/playwright:v1.66.1-noble"
+BROWSER_SCRIPT = Path(__file__).with_name("browser.cjs")
+BROWSER_COMMAND = (
+    'if [ -d /opt/io/node_modules ]; then cp -R /opt/io/node_modules . || exit 1; fi; '
+    'if [ -x node_modules/.bin/vite ]; then '
+    'node_modules/.bin/vite build --outDir /tmp/site && node /opt/check/browser.cjs /tmp/site; '
+    'else node /opt/check/browser.cjs /tmp/project; fi'
+)
 COMMAND = (
     'if [ -d /opt/io/node_modules ]; then cp -R /opt/io/node_modules . || exit 1; fi; '
     'if [ -x node_modules/.bin/vitest ]; then '
@@ -52,18 +60,52 @@ def inputs(files):
     return tag, {"package.json": clean, "package-lock.json": safe_lock}
 
 
-def prepare(files, docker):
-    tag, manifests = inputs(files)
-    if not manifests:
+def browser_inputs(files):
+    if "index.html" not in files:
+        raise ValueError("浏览器验收需要根目录 index.html")
+    raw = files.get("insightops.browser.json")
+    if raw is not None:
+        if len(raw) > 16000:
+            raise ValueError("浏览器步骤超过 16 KB")
+        plan = json.loads(raw)
+        if not isinstance(plan, dict) or set(plan) - {"steps", "path"}:
+            raise ValueError("浏览器计划仅支持 path、steps")
+        steps = plan.get("steps")
+        if (not isinstance(steps, list) or not 1 <= len(steps) <= 24 or
+                not re.fullmatch(r"/(?!/)[a-zA-Z0-9_./#?=&%-]*", str(plan.get("path", "/")))):
+            raise ValueError("需要 1 到 24 个本地页面步骤")
+        for step in steps:
+            if (not isinstance(step, dict) or set(step) - {"action", "selector", "value"}
+                    or step.get("action") not in ("click", "fill", "select", "press", "check", "visible", "text")
+                    or not isinstance(step.get("selector"), str) or not 1 <= len(step["selector"]) <= 240
+                    or (step["action"] in ("fill", "select", "press", "text")
+                        and not isinstance(step.get("value"), str))):
+                raise ValueError("无效的浏览器步骤")
+        if not any(s["action"] in ("visible", "text") for s in steps):
+            raise ValueError("至少需要一个可见性或文本断言")
+    tag, manifests = inputs(files) if "package.json" in files else (NODE, {})
+    version = digest(BROWSER.encode() + BROWSER_SCRIPT.read_bytes() + tag.encode())
+    return "insightops-browser:" + version[:32], manifests
+
+
+def prepare(files, docker, browser=False):
+    tag, manifests = browser_inputs(files) if browser else inputs(files)
+    if not manifests and not browser:
         subprocess.run([*docker, "image", "inspect", NODE], stdout=subprocess.DEVNULL, check=True)
         return NODE
     with tempfile.TemporaryDirectory() as tmp:
         for name, data in manifests.items():
             (Path(tmp) / name).write_text(json.dumps(data), encoding="utf8")
-        (Path(tmp) / "Dockerfile").write_text(
-            f"FROM {NODE}\nWORKDIR /opt/io\nCOPY package*.json ./\n"
-            "RUN npm ci --ignore-scripts --no-fund --no-audit --fetch-retries=1"
-            " --registry=https://registry.npmjs.org && npm cache clean --force\n",
-            encoding="ascii")
+        recipe = f"FROM {BROWSER if browser else NODE}\n"
+        if browser:
+            (Path(tmp) / "browser.cjs").write_bytes(BROWSER_SCRIPT.read_bytes())
+            recipe += ("WORKDIR /opt/check\n"
+                       "RUN npm install --ignore-scripts --no-audit --no-fund playwright-core@1.66.1\n"
+                       "COPY browser.cjs ./\n")
+        if manifests:
+            recipe += ("WORKDIR /opt/io\nCOPY package*.json ./\n"
+                       "RUN npm ci --ignore-scripts --no-fund --no-audit --fetch-retries=1"
+                       " --registry=https://registry.npmjs.org && npm cache clean --force\n")
+        (Path(tmp) / "Dockerfile").write_text(recipe, encoding="ascii")
         subprocess.run([*docker, "build", "--pull=false", "-t", tag, "."], cwd=tmp, check=True, timeout=600)
     return tag

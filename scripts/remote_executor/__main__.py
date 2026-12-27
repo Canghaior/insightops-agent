@@ -168,6 +168,7 @@ def main():
         cmd.add_argument("--repair-failed", action="store_true", help="授权修复已有失败的测试，不修改测试")
     prepare = commands.add_parser("prepare-frontend", help="准备公共 npm 依赖，不执行安装脚本")
     prepare.add_argument("--repo", required=True, type=Path)
+    prepare.add_argument("--browser", action="store_true", help="准备离线 Chromium 与 Playwright")
     resume = commands.add_parser("resume", help="核对身份、任务和授权路径后从断点继续")
     resume.add_argument("folder", type=Path)
     doctor = commands.add_parser("doctor", help="检测本机环境，按需下载缺失镜像")
@@ -200,7 +201,7 @@ def main():
                 cloud.close()
         return
     if args.action == "prepare-frontend":
-        print(frontend.prepare(snapshot(args.repo, head(args.repo))[0], DOCKER))
+        print(frontend.prepare(snapshot(args.repo, head(args.repo))[0], DOCKER, args.browser))
         return
     if args.action == "local":
         session = LocalTask(args.question)

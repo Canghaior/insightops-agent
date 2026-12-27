@@ -357,8 +357,10 @@ class Desktop:
         repo = Path(self.repo.get()).resolve()
         if not messagebox.askokcancel("准备前端依赖", f"{repo}\n仅根据已提交的 npm 清单与锁文件下载公共依赖，禁用安装脚本。"):
             return
-        self.tool.set("frontend")
-        self.work(lambda: frontend.prepare(snapshot(repo, head(repo))[0], DOCKER),
+        browser = self.tool.get() == "browser"
+        if not browser:
+            self.tool.set("frontend")
+        self.work(lambda: frontend.prepare(snapshot(repo, head(repo))[0], DOCKER, browser),
                   lambda tag: self.status.set("依赖已准备 " + tag), "正在准备 npm 依赖…")
 
     def local_test(self):

@@ -83,6 +83,8 @@ def execute(cloud, task, repo, rev, tool, folder, edit=(), context=(), cache=Non
         raise ValueError("请指定试改范围，尝试次数限 1 到 3 次")
     if repair_failed and regression:
         raise ValueError("修复已有失败与生成回归用例请分开执行")
+    if tool == "browser" and regression:
+        raise ValueError("浏览器模式使用固定页面步骤，请关闭生成独立回归用例")
     check_task(cloud, task)
     files, executable = snapshot(repo, rev)
     cloud.check_baseline(task, tool, files)

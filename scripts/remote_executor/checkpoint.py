@@ -101,6 +101,8 @@ class CachedBuild:
             if (saved["source"] != source or saved["result"] != digest(result.read_bytes())
                     or read(result)["image"] != self.image
                     or read(result)["xmlArchiveSha256"] != digest((output / "junit.tar").read_bytes())
+                    or any(name not in ("desktop.png", "mobile.png") or digest((output / name).read_bytes()) != sha
+                           for name, sha in read(result).get("screenshots", {}).items())
                     or saved["log"] != digest((output / "build.log").read_bytes())):
                 raise ValueError("已完成步骤的输入或证据发生变化，停止续跑")
             return read(result)

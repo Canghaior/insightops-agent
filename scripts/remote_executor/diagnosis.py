@@ -5,6 +5,8 @@ import re
 from .cloud import canonical
 
 RULES = [
+    ("browser", r"Browser assertion failed",
+     "页面操作或断言未通过，请核对事件处理、渲染结果和对应步骤的截图。"),
     ("import", r"ModuleNotFoundError|ImportError|Cannot find module|Cannot resolve module|ERR_MODULE_NOT_FOUND|Failed to resolve import",
      "模块或导入失败。检查原版已有接口、模块路径和导出名。独立测试禁止引用新模块。"),
     ("dependency", r"Cannot access .*offline|has not been downloaded|npm error code ENOTCACHED|Could not resolve dependencies",

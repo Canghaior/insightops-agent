@@ -21,7 +21,7 @@ TEST = re.compile(r"(^|/)(tests?/|__tests__/|test_|conftest\.py)|tests?\.(?:py|j
                   r"|\.(?:test|spec|config)\.|(^|/)(?:vite|vitest|jest|webpack|rollup)\.", re.I)
 
 
-def selection(files, edit, context, create=()):
+def selection(files, edit, context, create=(), *, planned=False):
     chosen = {}
     writable = [*edit, *create]
     if len({n.casefold() for n in [*writable, *context]}) != len(writable) + len(context):
@@ -47,6 +47,10 @@ def selection(files, edit, context, create=()):
         if "\x00" in value or re.search(r"(?i)-----BEGIN .*PRIVATE KEY|sk-[a-z0-9_-]{20,}", value):
             raise ValueError("所选源码可能包含密钥或二进制内容")
         chosen[name] = value
+    if planned:
+        if not writable or len(writable) > 12 or len(chosen) > 64 or len(canonical(chosen)) > 512000:
+            raise ValueError("规划任务限 1 至 12 个可写文件，共 64 份、512 KB 以内")
+        return chosen
     if not writable or len(chosen) > 12 or len(canonical(chosen)) > 64000:
         raise ValueError("请指定至少一份允许试改的文件，至多 12 份共 64 KB")
     return chosen
@@ -98,6 +102,16 @@ def propose(task, chosen, edit, folder, feedback=None, test_target=None):
                    "两版必须都能编译并收集测试。只能通过原版已有接口验证，禁止导入或直接引用新增文件、"
                    "新增函数或类。必须用业务值断言复现，不能依赖导入、编译或环境错误。"
                    "禁止文件、网络、子进程访问，禁止修改项目状态或测试发现机制。" + test_target)
+    result = request_json(system, data, folder)
+    if test_target:
+        source = result.get("regression")
+        if not isinstance(source, str) or not source.strip() or len(source.encode()) > 16000 or "\0" in source:
+            raise ValueError("未得到有效的独立回归用例")
+        (folder / "regression.txt").write_bytes(source.encode())
+    return result["edits"]
+
+
+def request_json(system, data, folder):
     payload = {"model": MODEL, "thinking": {"type": "disabled"}, "max_tokens": 4096,
                "response_format": {"type": "json_object"}, "messages": [
                    {"role": "system", "content": system},
@@ -136,12 +150,9 @@ def propose(task, chosen, edit, folder, feedback=None, test_target=None):
     if reply.get("model") != MODEL or reply["choices"][0]["finish_reason"] != "stop":
         raise ValueError("服务返回模型或完成状态与请求不符，停止试改")
     result = json.loads(reply["choices"][0]["message"]["content"])
-    if test_target:
-        source = result.get("regression")
-        if not isinstance(source, str) or not source.strip() or len(source.encode()) > 16000 or "\0" in source:
-            raise ValueError("未得到有效的独立回归用例")
-        (folder / "regression.txt").write_bytes(source.encode())
-    return result["edits"]
+    if not isinstance(result, dict):
+        raise ValueError("模型未返回 JSON 对象")
+    return result
 
 
 def apply_edits(files, edit, changes):

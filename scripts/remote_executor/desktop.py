@@ -189,6 +189,8 @@ class Desktop:
             self.regression.set(job["regression"])
             if not self.cloud:
                 self.question.set(task["fields"]["question"])
+                self.planned.set(job.get("planned", False))
+                self.paths.set(";".join(job.get("scope", ())))
         except (KeyError, ValueError, OSError, TypeError):
             self.status.set("断点信息损坏或工作区、模型不符，无法继续")
             return
@@ -505,6 +507,10 @@ class Desktop:
         self.limit.pack(side="left")
         self.regression = tk.BooleanVar()
         self.fix = tk.BooleanVar()
+        self.planned = tk.BooleanVar()
+        if self.cloud is None:
+            ttk.Checkbutton(options, text="连续规划", variable=self.planned,
+                            command=lambda: self.regression.set(False) if self.planned.get() else None).pack(side="left")
         ttk.Checkbutton(options, text="修复已有失败用例", variable=self.fix,
                         command=lambda: self.regression.set(False) if self.fix.get() else None).pack(side="left", padx=6)
         ttk.Checkbutton(options, text="生成隔离回归用例，要求原版失败、候选通过",
@@ -582,6 +588,10 @@ class Desktop:
         edit, context = fields(self.edit.get()), fields(self.context.get())
         create = fields(self.create.get())
         scope = fields(self.paths.get()) if local else []
+        planned = local and self.planned.get()
+        if planned and self.regression.get():
+            self.status.set("连续规划使用已有测试，请取消生成独立回归用例")
+            return
         if local and not (edit or create):
             self.status.set("请先填写可改或新建的文件路径")
             return
@@ -598,7 +608,8 @@ class Desktop:
             detail += (f"将任务和以下文件发给 DeepSeek Pro\n试改 {edit}\n新建 {create}\n只读 {context}"
                        if edit or create else "只跑基线测试")
             if edit or create:
-                detail += f"\n最多调用 {limit} 次，独立回归用例{'开启' if regression else '关闭'}"
+                detail += (f"\n连续规划 {limit} 轮，每轮最多 4 步，共至多 {5*limit} 次模型调用"
+                           if planned else f"\n最多调用 {limit} 次，独立回归用例{'开启' if regression else '关闭'}")
                 if fix:
                     detail += "\n允许修复已有失败用例，测试文件保持只读。"
             if not messagebox.askokcancel("确认本机执行范围", detail):
@@ -610,7 +621,7 @@ class Desktop:
                 if local:
                     runner.execute(session, task, repo, rev, tool, folder, edit, context, cache,
                                    progress=self.notify, attempts=limit, regression=regression, create=create,
-                                   repair_failed=fix, pause=self.pause, scope=scope)
+                                   repair_failed=fix, pause=self.pause, scope=scope, planned=planned)
                     return folder
                 self.device.progress("CLAIM", task["id"])
                 try:

@@ -58,6 +58,8 @@ def describe(folder, job, task):
               "试改 " + str(job["edit"]), "新增 " + str(job["create"]), "只读 " + str(job["context"]),
               "离线缓存 " + str(job["cache"]), f"原任务最多 {job['attempts']} 轮 · {MODEL}",
               "将复用已保存的测试和模型结果，尚未完成的步骤可能调用模型。"]
+    if job.get("planned"):
+        detail.append(f"连续规划，每轮最多 5 次请求，总上限 {job['attempts'] * 5} 次。")
     if any(not (p.parent / "proposal.json").exists() for p in folder.rglob("request.json")):
         detail.append("上次请求没有完整回执。继续将重新请求，可能重复计费。")
     return "\n".join(detail)
@@ -69,4 +71,4 @@ def resume(folder, loaded, progress, pause=None):
                    spec["edit"], spec["context"], Path(spec["cache"]) if spec["cache"] else None,
                    progress=progress, attempts=spec["attempts"], regression=spec["regression"],
                    create=spec["create"], repair_failed=spec["repair_failed"], resume=True, pause=pause,
-                   scope=spec.get("scope", ()))
+                   scope=spec.get("scope", ()), planned=spec.get("planned", False))

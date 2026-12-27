@@ -107,7 +107,7 @@ def cli(cloud, args):
             if args.edit or args.create:
                 print("将任务说明与下列源码交给 DeepSeek Pro。本次调用使用本机额度。")
                 print("允许试改", args.edit, "新建", args.create, "只读", args.context)
-                print("最多调用次数", args.attempts, "独立回归测试", args.regression)
+                print("最多调用次数", args.attempts * (5 if getattr(args, "plan", False) else 1), "独立回归测试", args.regression)
                 print("修复已有失败用例", args.repair_failed)
             if input("确认任务、提交和范围后输入 RUN，其余输入跳过 > ") != "RUN":
                 continue
@@ -117,7 +117,7 @@ def cli(cloud, args):
                 continue
             execute(cloud, task, repo, rev, args.tool, folder, args.edit, args.context, args.maven_cache,
                     attempts=args.attempts, regression=args.regression, create=args.create,
-                    repair_failed=args.repair_failed, scope=getattr(args, "scope", ()))
+                    repair_failed=args.repair_failed, scope=getattr(args, "scope", ()), planned=getattr(args, "plan", False))
             preview(folder)
             if isinstance(cloud, LocalTask):
                 return
@@ -157,6 +157,7 @@ def main():
     run.add_argument("--out", type=Path, default=Path.home() / ".insightops" / "remote-runs")
     local = commands.add_parser("local", help="本机独立任务，不连接工作台")
     local.add_argument("--question", required=True)
+    local.add_argument("--plan", action="store_true", help="连续规划与逐步验证，每轮最多 5 次模型调用")
     local.add_argument("--repo", type=Path, required=True)
     local.add_argument("--tool", choices=IMAGES, required=True)
     local.add_argument("--scope", action="append", default=[], help="按仓库相对路径限定构建目录或文件，可重复")

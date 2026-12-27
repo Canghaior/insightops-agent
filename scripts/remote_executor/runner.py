@@ -80,7 +80,9 @@ def save(folder, identity, task, rev, tool, first, second, reason, patch):
 
 def execute(cloud, task, repo, rev, tool, folder, edit=(), context=(), cache=None,
             progress=lambda stage: None, attempts=1, regression=False, create=(), repair_failed=False,
-            resume=False, pause=None, scope=()):
+            resume=False, pause=None, scope=(), planned=False):
+    if planned and (cloud.identity() != {"origin": "local"} or regression or not (edit or create)):
+        raise ValueError("连续规划仅供本机试改，使用已提交的测试")
     if attempts not in (1, 2, 3) or ((attempts != 1 or regression) and not (edit or create)):
         raise ValueError("请指定试改范围，尝试次数限 1 到 3 次")
     if repair_failed and regression:
@@ -95,7 +97,7 @@ def execute(cloud, task, repo, rev, tool, folder, edit=(), context=(), cache=Non
         raise ValueError("授权文件超出构建范围")
     files, executable = snapshot(repo, rev, scope) if scope else snapshot(repo, rev)
     cloud.check_baseline(task, tool, files)
-    chosen = proposal.selection(files, edit, context, create) if edit or create else None
+    chosen = proposal.selection(files, edit, context, create, planned=planned) if edit or create else None
     for name in create:
         path = repo / name
         if path.exists() or path.is_symlink() or not path.resolve().is_relative_to(repo.resolve()):
@@ -106,13 +108,15 @@ def execute(cloud, task, repo, rev, tool, folder, edit=(), context=(), cache=Non
                 taskHash=digest(canonical(task)))
     if scope:
         spec["scope"] = list(scope)
+    if planned:
+        spec["planned"] = True
     with checkpoint.session(folder, spec, task, resume, progress, pause) as advance:
         return _run(cloud, task, repo, rev, tool, folder, [*edit, *create], chosen, files,
-                    executable, cache, advance, attempts, regression, repair_failed)
+                    executable, cache, advance, attempts, regression, repair_failed, planned)
 
 
 def _run(cloud, task, repo, rev, tool, folder, edit, chosen, files, executable, cache,
-         progress, attempts, regression, repair_failed):
+         progress, attempts, regression, repair_failed, planned):
     first = second = None
     reason = ""
     patch = b""
@@ -134,9 +138,14 @@ def _run(cloud, task, repo, rev, tool, folder, edit, chosen, files, executable, 
                 if head(repo) != rev:
                     raise ValueError("仓库已更新")
                 progress(stage)
-            second, patch, reason = trial.repair(
-                task, files, executable, builder, folder, chosen, edit, first, attempts, regression, guard,
-                initial=initial)
+            if planned:
+                from . import sequence
+                second, patch, reason = sequence.run(task, files, executable, builder, folder, chosen,
+                                                     edit, first, attempts, guard, initial)
+            else:
+                second, patch, reason = trial.repair(
+                    task, files, executable, builder, folder, chosen, edit, first, attempts, regression, guard,
+                    initial=initial)
     except (ValueError, RuntimeError, KeyError, IndexError, TypeError, OSError,
             subprocess.SubprocessError, requests.RequestException) as err:
         # Never forward raw exceptions, headers, local paths or build logs to the cloud.

@@ -104,7 +104,7 @@ Gradle 项目先运行 `python -m scripts.remote_executor doctor --repair gradle
 
 发布维护者使用已初始化签名钥匙的 Windows 账号，安装 pywin32，在更新版本并构建后运行 `python scripts/sign_desktop.py --release <输出目录>`。将 desktop-update.json 与 InsightOps-Setup.exe 放到同一更新目录。签名钥匙由当前用户的 DPAPI 保护，位于 `%LOCALAPPDATA%\InsightOps\Signing`，不要放入仓库或分发。更换密钥需要重新分发带新公钥的受信客户端。
 
-正式发行时可向 package.ps1 传入 `-SigningThumbprint <证书指纹>` 和可选的 `-TimestampServer <时间戳服务URL>`。证书需要在当前用户个人证书库中，客户端及安装包使用 SHA256 签名并核验，校验失败将停止打包。未指定时只生成无 Authenticode 签名的内部构建。
+正式发行时向 package.ps1 传入 `-RequireTrustedSignature -SigningThumbprint <证书指纹> -TimestampServer <时间戳服务URL>`。使用当前用户的个人证书库，机器证书请加 `-CertificateStore LocalMachine`。构建前检查代码签名用途、私钥、有效期与证书链。客户端及安装包在暂存目录使用 SHA256 签名，逐一从磁盘核验签名者和时间戳，均通过才复制到输出目录。每个版本使用空的输出目录，签名后再生成应用更新清单。省略签名参数仅用于内部构建。
 
 开发者可在已装依赖、psutil 和 pytest 工具链的机器运行 `python scripts/tests/soak_executor.py --out <全新目录> --seconds 259200`。该测试会创建合成仓库、临时本机回环服务和本机任务，模拟进程退出和间歇故障。结果见 stats.json 及 24h.json、72h.json。连续测试需检查进程退出码、错误日志和最大采样间隔。
 

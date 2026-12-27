@@ -7,6 +7,8 @@ import subprocess
 
 from .build import DOCKER, IMAGES
 
+DOCKERFILE = Path(__file__).resolve().parents[2] / "infra/local-execution/Dockerfile"
+
 LINKS = {"git": "https://git-scm.com/download/win",
          "docker": "https://www.docker.com/products/docker-desktop/",
          "cache": "https://maven.apache.org/plugins/maven-dependency-plugin/go-offline-mojo.html"}
@@ -74,8 +76,7 @@ def repair(keys, notify=lambda text: None):
             continue
         notify("正在准备 " + target)
         if key == "pytest":
-            dockerfile = Path(__file__).resolve().parents[2] / "infra/local-execution/Dockerfile"
-            ok, _ = invoke([*DOCKER, "build", "--pull=false", "-t", target, "-"], 900, dockerfile.read_bytes())
+            ok, _ = invoke([*DOCKER, "build", "--pull=false", "-t", target, "-"], 900, DOCKERFILE.read_bytes())
         else:
             ok, _ = invoke([*DOCKER, "pull", target], 900)
         if not ok or not image_exists(target):

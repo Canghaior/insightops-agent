@@ -8,7 +8,7 @@ $repo = (Resolve-Path "$PSScriptRoot/../..").Path
 $dir = (New-Item -Force -ItemType Directory -Path $Output).FullName
 Push-Location $repo
 try {
-    & $Python -m PyInstaller --noconfirm --windowed --onefile --noupx --hidden-import pystray._win32 --name InsightOps --paths $repo --distpath $dir --workpath "$dir/build" --specpath "$dir/build" "$PSScriptRoot/entry.py"
+    & $Python -m PyInstaller --noconfirm --windowed --onefile --noupx --hidden-import pystray._win32 --add-data "infra/local-execution/Dockerfile:infra/local-execution" --name InsightOps --paths $repo --distpath $dir --workpath "$dir/build" --specpath "$dir/build" "$PSScriptRoot/entry.py"
     if ($LASTEXITCODE) { throw "PyInstaller failed" }
     $job = Start-Process "$dir/InsightOps.exe" -ArgumentList '--self-test' -PassThru -WindowStyle Hidden
     if (!$job.WaitForExit(60000) -or $job.ExitCode) { throw "GUI self-test failed" }

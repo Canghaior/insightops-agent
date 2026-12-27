@@ -9,7 +9,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 from tkinter.scrolledtext import ScrolledText
 
-from . import runner, proposal, history, monitor, tray, checkpoint
+from . import runner, proposal, history, monitor, tray, checkpoint, environment
 from .local import LocalTask
 from .build import Builder, DOCKER, IMAGES, frontend, head, snapshot
 from .cloud import Cloud, eligible, uid, digest
@@ -42,6 +42,7 @@ class Desktop:
         self.status = tk.StringVar(value="请使用工作台账号连接")
         bar = ttk.Frame(root, padding=(14, 8))
         bar.pack(fill="x")
+        self.button(bar, "环境检测与修复", lambda: environment.dialog(self))
         for name, fn in (("任务历史与续跑", self.history_window), ("暂停任务", self.request_pause),
                          ("站点监控", self.watch), ("收至托盘", self.background)):
             ttk.Button(bar, text=name, command=fn).pack(side="left", padx=3)

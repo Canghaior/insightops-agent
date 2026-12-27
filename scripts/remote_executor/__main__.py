@@ -170,7 +170,17 @@ def main():
     prepare.add_argument("--repo", required=True, type=Path)
     resume = commands.add_parser("resume", help="核对身份、任务和授权路径后从断点继续")
     resume.add_argument("folder", type=Path)
+    doctor = commands.add_parser("doctor", help="检测本机环境，按需下载缺失镜像")
+    doctor.add_argument("--repair", nargs="+", choices=("pytest", "maven", "frontend"))
     args = p.parse_args()
+    if args.action == "doctor":
+        from . import environment
+        checks = environment.repair(args.repair, print) if args.repair else environment.check()
+        good = True
+        for row in checks:
+            good &= row.ok
+            print("OK" if row.ok else "CHECK", row.name, display(row.info))
+        sys.exit(0 if good else 1)
     if args.action == "resume":
         folder = args.folder.resolve(strict=True)
         cloud = None

@@ -1,4 +1,4 @@
-# 在电脑上执行云端的单项任务
+# InsightOps 桌面工程执行器
 
 ## Windows 桌面版
 
@@ -22,11 +22,67 @@
 
 支持以 Git 根目录为项目根的 npm 单项目。使用 `docker pull node:24-bookworm-slim` 准备运行环境。选择 `frontend`，点击「准备前端依赖」。有依赖的项目需提交 package-lock.json v2/v3，当前仅支持带 SHA512 的公共 registry.npmjs.org 包，下载时禁用安装脚本。安装依赖需要联网，真正运行测试时断网。锁文件或依赖声明变更后重新准备。无依赖的项目可直接使用 Node 内置测试。未支持 pnpm、Yarn、私有依赖、npm workspaces 或自定义安装钩子。
 
-安装了 Vitest 时使用 Vitest，否则用 node --test。存在根目录 index.html 和 Vite 时，在用例成功后再执行 Vite 构建。支持 Vue 单文件组件、React JSX/TSX 和 JS/TS 源码。不包含浏览器端交互验收。
+安装了 Vitest 时使用 Vitest，否则用 node --test。存在根目录 index.html 和 Vite 时，在用例成功后再执行 Vite 构建。支持 Vue 单文件组件、React JSX/TSX 和 JS/TS 源码。
+
+### 检测与修复
+
+打开「环境检测与修复」查看 Git、Docker 引擎、三套基础镜像、Maven 缓存和磁盘。「一键准备缺失镜像」可构建 Python/C++ 工具链，下载 Maven 和 Node。Git、Docker Desktop 需通过安装入口自行安装。Maven 依赖由项目维护者准备。浏览器镜像与项目依赖单独准备。
+
+### 浏览器验收
+
+选择 Git 根目录含 index.html 的静态项目或 Vite 单项目，选 `browser` 后点击「准备前端依赖」。首次会下载 Playwright 和 Chromium。提交以下示例为根目录的 `insightops.browser.json`，将选择器和期望值换成自己的测试条件。
+
+```json
+{
+  "path": "/",
+  "steps": [
+    {"action": "fill", "selector": "#units", "value": "21"},
+    {"action": "click", "selector": "#calc"},
+    {"action": "text", "selector": "#total", "value": "60"}
+  ]
+}
+```
+
+支持 1 至 24 步，另有 check、select、press、visible。必须有 text 或 visible 断言。未提供步骤时只检查首页可见内容与页面异常。页面在断网容器中由本地文件提供，无法访问线上接口、登录态或用户浏览器。分别检查 1280×800 和 390×844 两个视口，在测试目录保存 desktop.png、mobile.png 和报告包。试改时授权相应源码，勾选「修复已有失败用例」，保持页面步骤只读。截图和日志可能包含页面数据，请妥善保存。
+
+### 大工程和批量任务
+
+在本机测试或本机 Agent 选择仓库，点击「工程分析」查看已提交目录和工程清单。输入关键词可列出源码路径和行号，仅读取本机 Git 对象。跳过常见生成目录，检索至多 5 万份源码、累计 256 MiB、单文件 512 KiB。结果各显示前 100 项。
+
+「构建范围」留空构建完整仓库。可填 `shop;service;tests;pyproject.toml` 限定本机快照，路径相对仓库根，需包含测试、依赖模块和必要配置。仍在仓库根执行，每次最多 32 条路径、6,000 文件和 96 MiB。授权给模型的文件仍需单列，最多 12 份共 64 KB。局部通过只说明所选范围通过。
+
+在「免登录 · Agent 编程」点「批量任务 / 续跑」，选择 UTF-8 JSON 任务单，核对所有任务授权后执行。以下示例请替换绝对路径和 `git rev-parse HEAD` 得到的完整提交。
+
+```json
+{
+  "name": "shop-1",
+  "continueOnFailure": false,
+  "tasks": [
+    {"repo": "D:/Projects/shop", "revision": "替换为40位提交", "question": "运行原始测试", "tool": "pytest"},
+    {"repo": "D:/Projects/shop", "revision": "替换为40位提交", "question": "运费上限60元",
+     "tool": "pytest", "scope": ["shop", "service", "tests"], "edit": ["shop/cart.py"],
+     "context": ["tests/test_shop.py"], "attempts": 2, "repair_failed": true}
+  ]
+}
+```
+
+每单 1 至 20 项，按原提交独立执行，不会自动串接补丁。默认遇到失败就停止，设置 continueOnFailure 为 true 可继续后续项。任务可以指定 create 新文件、regression 独立回归或 cache 专用 Maven 缓存绝对路径。重新选择同一任务单可恢复中断并跳过已有结果，运行记录在任务历史。若需从头重跑，请更改 name，重新确认模型费用。发布补丁前仍需逐项复核。
+
+### 客户端更新与稳定性复测
+
+「更新」中填写受信任的本地目录或 HTTPS 目录地址。默认关闭，清空即可停用。启用后立即、每次启动及每 6 小时检查签名清单，自动下载较新版本，核对版本、大小和 SHA256。安装前再次验签和核对文件，在未登录且没有运行任务时确认打开安装向导。便携版也会打开安装向导。更新清单签名与 Windows 系统代码签名相互独立。
+
+发布维护者使用已初始化签名钥匙的 Windows 账号，安装 pywin32，在更新版本并构建后运行 `python scripts/sign_desktop.py --release <输出目录>`。将 desktop-update.json 与 InsightOps-Setup.exe 放到同一更新目录。签名钥匙由当前用户的 DPAPI 保护，位于 `%LOCALAPPDATA%\InsightOps\Signing`，不要放入仓库或分发。更换密钥需要重新分发带新公钥的受信客户端。
+
+开发者可在已装依赖、psutil 和 pytest 工具链的机器运行 `python scripts/tests/soak_executor.py --out <全新目录> --seconds 7200`。该测试会创建合成仓库、临时本机回环服务和本机任务，模拟进程退出和间歇故障。结果见 stats.json。
 
 ### 命令行示例
 
 ```powershell
+python -X utf8 -m scripts.remote_executor doctor
+python -X utf8 -m scripts.remote_executor analyze --repo D:\Projects\shop --query fee
+python -X utf8 -m scripts.remote_executor batch D:\Projects\plan.json
+python -X utf8 -m scripts.remote_executor prepare-frontend --browser --repo D:\Projects\shop-ui
 python -X utf8 -m scripts.remote_executor prepare-frontend --repo D:\Projects\shop-ui
 python -X utf8 -m scripts.remote_executor local --repo D:\Projects\shop --tool pytest --question "运费最高 60 元，抽取费率函数" --edit shop/cart.py --create shop/rates.py --context tests/test_shop.py --attempts 2 --regression
 python -X utf8 -m scripts.remote_executor resume <运行目录>

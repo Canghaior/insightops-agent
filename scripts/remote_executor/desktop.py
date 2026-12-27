@@ -14,6 +14,7 @@ from .local import LocalTask
 from .build import Builder, DOCKER, IMAGES, frontend, head, snapshot
 from .cloud import Cloud, eligible, uid, digest
 from .device import Device
+from .updates import UpdateCheck
 
 ROOT = Path.home() / ".insightops" / "remote-runs"
 LABEL = dict(CLAIM="已领取", BASELINE="正在执行基线测试", PROPOSE="DeepSeek Pro 正在试改",
@@ -43,6 +44,8 @@ class Desktop:
         bar = ttk.Frame(root, padding=(14, 8))
         bar.pack(fill="x")
         self.button(bar, "环境检测与修复", lambda: environment.dialog(self))
+        self.updates = UpdateCheck(self)
+        self.button(bar, "更新", self.updates.dialog)
         for name, fn in (("任务历史与续跑", self.history_window), ("暂停任务", self.request_pause),
                          ("站点监控", self.watch), ("收至托盘", self.background)):
             ttk.Button(bar, text=name, command=fn).pack(side="left", padx=3)

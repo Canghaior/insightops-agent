@@ -12,7 +12,9 @@ try {
     if ($LASTEXITCODE) { throw "PyInstaller failed" }
     $job = Start-Process "$dir/InsightOps.exe" -ArgumentList '--self-test' -PassThru -WindowStyle Hidden
     if (!$job.WaitForExit(60000) -or $job.ExitCode) { throw "GUI self-test failed" }
-    & $MakeNsis /INPUTCHARSET UTF8 "/DOUTPUT=$dir" "/DMANUAL=$repo\docs\manual\remote-executor.md" "$PSScriptRoot/windows.nsi"
+    $version = & $Python -c "from scripts.remote_executor.updates import VERSION; print(VERSION)"
+    if ($LASTEXITCODE) { throw "Missing desktop version" }
+    & $MakeNsis /INPUTCHARSET UTF8 "/DVERSION=$version" "/DOUTPUT=$dir" "/DMANUAL=$repo\docs\manual\remote-executor.md" "$PSScriptRoot/windows.nsi"
     if ($LASTEXITCODE) { throw "NSIS failed" }
     Get-FileHash "$dir/InsightOps.exe","$dir/InsightOps-Setup.exe" | ForEach-Object {
         "$($_.Hash.ToLower())  $(Split-Path -Leaf $_.Path)"

@@ -6,6 +6,7 @@ RequestExecutionLevel user
 Name "InsightOps Desktop"
 OutFile "${OUTPUT}\InsightOps-Setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\InsightOps Desktop"
+InstallDirRegKey HKCU "${UNKEY}" "InstallLocation"
 SetCompressor /SOLID lzma
 !define MUI_ABORTWARNING
 !insertmacro MUI_PAGE_WELCOME
@@ -33,6 +34,7 @@ Section "InsightOps 桌面执行器"
   CreateShortcut "$SMPROGRAMS\InsightOps Desktop.lnk" "$INSTDIR\InsightOps.exe"
   CreateShortcut "$DESKTOP\InsightOps Desktop.lnk" "$INSTDIR\InsightOps.exe"
   WriteRegStr HKCU "${UNKEY}" "DisplayName" "InsightOps Desktop"
+  WriteRegStr HKCU "${UNKEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${UNKEY}" "DisplayIcon" "$INSTDIR\InsightOps.exe"
   WriteRegStr HKCU "${UNKEY}" "UninstallString" '"$INSTDIR\Uninstall-InsightOps.exe"'
   WriteRegStr HKCU "${UNKEY}" "InstallLocation" "$INSTDIR"

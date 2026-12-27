@@ -9,7 +9,7 @@ import uuid
 import requests
 
 from . import proposal, trial, diagnosis, checkpoint
-from .build import Builder, git, head, snapshot
+from .build import Builder, git, head, snapshot, scopes, included
 from .cloud import canonical, digest, uid
 
 
@@ -78,7 +78,7 @@ def save(folder, identity, task, rev, tool, first, second, reason, patch):
 
 def execute(cloud, task, repo, rev, tool, folder, edit=(), context=(), cache=None,
             progress=lambda stage: None, attempts=1, regression=False, create=(), repair_failed=False,
-            resume=False, pause=None):
+            resume=False, pause=None, scope=()):
     if attempts not in (1, 2, 3) or ((attempts != 1 or regression) and not (edit or create)):
         raise ValueError("请指定试改范围，尝试次数限 1 到 3 次")
     if repair_failed and regression:
@@ -86,7 +86,12 @@ def execute(cloud, task, repo, rev, tool, folder, edit=(), context=(), cache=Non
     if tool == "browser" and regression:
         raise ValueError("浏览器模式使用固定页面步骤，请关闭生成独立回归用例")
     check_task(cloud, task)
-    files, executable = snapshot(repo, rev)
+    scope = scopes(scope)
+    if scope and (not isinstance(cloud.identity(), dict) or cloud.identity().get("origin") != "local"):
+        raise ValueError("缩小构建范围仅允许本机任务")
+    if any(not included(name, scope) for name in [*create, *edit, *context]):
+        raise ValueError("授权文件超出构建范围")
+    files, executable = snapshot(repo, rev, scope) if scope else snapshot(repo, rev)
     cloud.check_baseline(task, tool, files)
     chosen = proposal.selection(files, edit, context, create) if edit or create else None
     for name in create:
@@ -97,6 +102,8 @@ def execute(cloud, task, repo, rev, tool, folder, edit=(), context=(), cache=Non
                 edit=list(edit), context=list(context), create=list(create), modelChoice=proposal.MODEL,
                 identity=cloud.identity(), attempts=attempts, regression=regression, repair_failed=repair_failed,
                 taskHash=digest(canonical(task)))
+    if scope:
+        spec["scope"] = list(scope)
     with checkpoint.session(folder, spec, task, resume, progress, pause) as advance:
         return _run(cloud, task, repo, rev, tool, folder, [*edit, *create], chosen, files,
                     executable, cache, advance, attempts, regression, repair_failed)

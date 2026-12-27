@@ -14,7 +14,7 @@ import requests
 from .build import DOCKER, frontend, head, IMAGES, snapshot
 from .cloud import Cloud, eligible, uid
 from .local import LocalTask
-from . import checkpoint, history
+from . import batch, checkpoint, history, workspace
 from .runner import create_branch, execute, publish
 
 
@@ -53,7 +53,7 @@ def configure(cloud, args):
     if not directory:
         raise ValueError("需要明确选择仓库")
     args.repo = Path(directory)
-    args.tool = "maven" if task.get("engineeringBaselineId") else choose(["pytest", "cmake", "frontend"], str)
+    args.tool = "maven" if task.get("engineeringBaselineId") else choose(["pytest", "cmake", "frontend", "browser"], str)
     args.maven_cache = (Path(input("专用 Maven 离线依赖缓存目录 > ").strip().strip('"'))
                         if args.tool == "maven" else None)
     edit = input("允许试改的实现文件，相对路径用分号分隔。直接回车只跑测试 > ")
@@ -103,6 +103,7 @@ def cli(cloud, args):
             rev = head(repo)
             print(display(json.dumps(task, ensure_ascii=False, indent=2)))
             print("本地仓库", repo, "提交", rev, "工具链", args.tool)
+            print("构建范围", getattr(args, "scope", None) or "全仓")
             if args.edit or args.create:
                 print("将任务说明与下列源码交给 DeepSeek Pro。本次调用使用本机额度。")
                 print("允许试改", args.edit, "新建", args.create, "只读", args.context)
@@ -116,7 +117,7 @@ def cli(cloud, args):
                 continue
             execute(cloud, task, repo, rev, args.tool, folder, args.edit, args.context, args.maven_cache,
                     attempts=args.attempts, regression=args.regression, create=args.create,
-                    repair_failed=args.repair_failed)
+                    repair_failed=args.repair_failed, scope=getattr(args, "scope", ()))
             preview(folder)
             if isinstance(cloud, LocalTask):
                 return
@@ -158,6 +159,13 @@ def main():
     local.add_argument("--question", required=True)
     local.add_argument("--repo", type=Path, required=True)
     local.add_argument("--tool", choices=IMAGES, required=True)
+    local.add_argument("--scope", action="append", default=[], help="按仓库相对路径限定构建目录或文件，可重复")
+    analyze = commands.add_parser("analyze", help="按已提交版本检索文件及行号")
+    analyze.add_argument("--repo", required=True, type=Path)
+    analyze.add_argument("--query", default="")
+    queue = commands.add_parser("batch", help="确认并执行或续跑本机任务单")
+    queue.add_argument("file", type=Path)
+    queue.add_argument("--out", type=Path, default=Path.home() / ".insightops" / "local-runs")
     local.add_argument("--out", type=Path, default=Path.home() / ".insightops" / "local-runs")
     local.add_argument("--maven-cache", type=Path, default=Path.home() / ".m2/repository")
     for flag in ("edit", "context", "create"):
@@ -174,6 +182,18 @@ def main():
     doctor = commands.add_parser("doctor", help="检测本机环境，按需下载缺失镜像")
     doctor.add_argument("--repair", nargs="+", choices=("pytest", "maven", "frontend"))
     args = p.parse_args()
+    if args.action == "analyze":
+        print(display(workspace.describe(workspace.analyze(args.repo, args.query))))
+        return
+    if args.action == "batch":
+        plan = batch.load(args.file)
+        print(display(batch.describe(plan)))
+        if input("输入 RUN 确认执行或续跑任务单 > ") == "RUN":
+            results = batch.run(plan, args.out.resolve(), print)
+            print(display(results))
+            if any(row["status"] != "PASS" for row in results):
+                sys.exit(1)
+        return
     if args.action == "doctor":
         from . import environment
         checks = environment.repair(args.repair, print) if args.repair else environment.check()

@@ -54,6 +54,7 @@ def load(folder, cloud=None):
 
 def describe(folder, job, task):
     detail = [task["fields"]["question"], job["repo"], job["revision"], job["tool"],
+              "构建范围 " + str(job.get("scope", "全仓")),
               "试改 " + str(job["edit"]), "新增 " + str(job["create"]), "只读 " + str(job["context"]),
               "离线缓存 " + str(job["cache"]), f"原任务最多 {job['attempts']} 轮 · {MODEL}",
               "将复用已保存的测试和模型结果，尚未完成的步骤可能调用模型。"]
@@ -67,4 +68,5 @@ def resume(folder, loaded, progress, pause=None):
     return execute(session, task, Path(spec["repo"]), spec["revision"], spec["tool"], folder,
                    spec["edit"], spec["context"], Path(spec["cache"]) if spec["cache"] else None,
                    progress=progress, attempts=spec["attempts"], regression=spec["regression"],
-                   create=spec["create"], repair_failed=spec["repair_failed"], resume=True, pause=pause)
+                   create=spec["create"], repair_failed=spec["repair_failed"], resume=True, pause=pause,
+                   scope=spec.get("scope", ()))

@@ -9,7 +9,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 from tkinter.scrolledtext import ScrolledText
 
-from . import runner, proposal, history, monitor, tray, checkpoint, environment
+from . import runner, proposal, history, monitor, tray, checkpoint, environment, batch, workspace
 from .local import LocalTask
 from .build import Builder, DOCKER, IMAGES, frontend, head, snapshot
 from .cloud import Cloud, eligible, uid, digest
@@ -293,12 +293,54 @@ class Desktop:
         self.scope()
         row = self.line()
         self.button(row, "检查并试改", self.start)
+        self.button(row, "批量任务 / 续跑", self.batch_dialog)
         self.button(row, "打开本机记录", self.open_record)
         self.button(row, "创建本机分支", self.branch)
         self.button(row, "返回登录", self.form)
         self.text = ScrolledText(self.page, wrap="word", height=9, padx=10, pady=8)
         self.text.pack(fill="both", expand=True, pady=8)
         self.show("仅在隔离副本中改动。可以同时指定多个模块的可改路径和新文件路径。")
+
+    def analyze(self):
+        if not self.repo.get().strip():
+            self.status.set("请先选择 Git 仓库")
+            return
+        repo = Path(self.repo.get()).resolve()
+        query = simpledialog.askstring("工程分析", "输入符号、路径或关键词，留空只查看目录与工程清单")
+        if query is not None:
+            self.work(lambda: workspace.describe(workspace.analyze(repo, query)), self.show, "正在本机检索提交…")
+
+    def batch_dialog(self):
+        name = filedialog.askopenfilename(title="选择本机任务单", filetypes=[("任务单", "*.json")])
+        if not name:
+            return
+        try:
+            plan = batch.load(Path(name))
+        except (ValueError, OSError) as exc:
+            messagebox.showerror("任务单无效", str(exc)[:240])
+            return
+        popup = tk.Toplevel(self.root)
+        popup.title("核对每项授权后再执行")
+        popup.transient(self.root)
+        popup.grab_set()
+        view = ScrolledText(popup, width=85, height=26, wrap="word")
+        view.insert("1.0", batch.describe(plan))
+        view.configure(state="disabled")
+        view.pack(fill="both", expand=True)
+
+        def start():
+            popup.destroy()
+            if self.busy or (batch.calls(plan) and not self.authorize_model()):
+                return
+            self.folder = None
+            self.pause.clear()
+            self.running_job = True
+            def done(rows):
+                self.show("请在任务历史中逐项复核。\n" + json.dumps(rows, ensure_ascii=False, indent=2))
+                self.status.set(f"通过 {sum(r['status'] == 'PASS' for r in rows)} / {len(plan['tasks'])} 项")
+            self.work(lambda: batch.run(plan, ROOT.parent / "local-runs", self.notify, self.pause),
+                      done, "正在执行任务单…")
+        ttk.Button(popup, text="按以上范围执行或续跑", command=start).pack(pady=8)
 
     def authorize_model(self, allow_empty=False):
         if proposal.configured_key(False):
@@ -349,6 +391,9 @@ class Desktop:
         self.tool.pack(side="left", expand=True, fill="x")
         self.tool.current(0)
         self.button(row, "准备前端依赖", self.prepare_frontend)
+        if self.cloud is None:
+            self.paths = self.entry("构建范围（可选）")
+            self.button(row, "工程分析", self.analyze)
 
     def prepare_frontend(self):
         if not self.repo.get().strip():
@@ -360,7 +405,8 @@ class Desktop:
         browser = self.tool.get() == "browser"
         if not browser:
             self.tool.set("frontend")
-        self.work(lambda: frontend.prepare(snapshot(repo, head(repo))[0], DOCKER, browser),
+        scope = fields(self.paths.get()) if self.cloud is None else []
+        self.work(lambda: frontend.prepare(snapshot(repo, head(repo), scope)[0], DOCKER, browser),
                   lambda tag: self.status.set("依赖已准备 " + tag), "正在准备 npm 依赖…")
 
     def local_test(self):
@@ -369,11 +415,12 @@ class Desktop:
             return
         repo = Path(self.repo.get()).resolve()
         tool, cache = self.tool.get(), Path(self.cache.get())
+        scope = fields(self.paths.get())
         def confirm(rev):
-            if not messagebox.askokcancel("确认测试", f"{repo}\n{rev}\n仅运行 {tool} 测试？"):
+            if not messagebox.askokcancel("确认测试", f"{repo}\n{rev}\n构建范围 {scope or '全仓'}\n仅运行 {tool} 测试？"):
                 return
             def check():
-                files, executable = snapshot(repo, rev)
+                files, executable = snapshot(repo, rev, scope)
                 folder = ROOT.parent / "local-checks" / uuid.uuid4().hex
                 folder.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
                 result = Builder(tool, cache, files).run(files, executable, folder)
@@ -510,6 +557,7 @@ class Desktop:
         tool, cache = self.tool.get(), Path(self.cache.get())
         edit, context = fields(self.edit.get()), fields(self.context.get())
         create = fields(self.create.get())
+        scope = fields(self.paths.get()) if local else []
         if local and not (edit or create):
             self.status.set("请先填写可改或新建的文件路径")
             return
@@ -522,6 +570,7 @@ class Desktop:
             return
         def confirm(rev):
             detail = f"{task['fields']['question']}\n{tool} · {repo}\n{rev}\n"
+            detail += f"构建范围 {scope or '全仓'}\n"
             detail += (f"将任务和以下文件发给 DeepSeek Pro\n试改 {edit}\n新建 {create}\n只读 {context}"
                        if edit or create else "只跑基线测试")
             if edit or create:
@@ -537,7 +586,7 @@ class Desktop:
                 if local:
                     runner.execute(session, task, repo, rev, tool, folder, edit, context, cache,
                                    progress=self.notify, attempts=limit, regression=regression, create=create,
-                                   repair_failed=fix, pause=self.pause)
+                                   repair_failed=fix, pause=self.pause, scope=scope)
                     return folder
                 self.device.progress("CLAIM", task["id"])
                 try:

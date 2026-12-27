@@ -63,15 +63,28 @@ def safe_name(path):
     return path
 
 
-def snapshot(root, rev):
+def scopes(paths):
+    if len(paths) > 32:
+        raise ValueError("最多选择 32 个目录或文件")
+    return tuple(safe_name(p.rstrip("/")) for p in paths)
+
+
+def included(name, paths):
+    return not paths or any(name == p or name.startswith(p + "/") for p in paths)
+
+
+def snapshot(root, rev, scope=()):
     if head(root) != rev:
         raise ValueError("本机 HEAD 不再匹配已授权提交")
+    scope = scopes(scope)
     entries, names, total = [], set(), 0
     for row in git(root, "ls-tree", "-rlz", rev).split(b"\0"):
         if not row:
             continue
         meta, path = row.split(b"\t", 1)
         mode, kind, oid, size = meta.split()
+        if scope and not included(path.decode(), scope):
+            continue
         name = safe_name(path.decode())
         if kind != b"blob" or mode not in (b"100644", b"100755") or name.casefold() in names:
             raise ValueError("不允许符号链接、子模块或大小写冲突")
@@ -80,9 +93,15 @@ def snapshot(root, rev):
                 raise ValueError("提交包含敏感配置文件，请使用已清理的工程")
         total += int(size)
         if total > 96 * 1024**2 or len(entries) >= 6000:
-            raise ValueError("工程超过 6000 文件或 96 MiB")
+            raise ValueError("工程超过 6000 文件或 96 MiB，请指定构建范围")
         entries.append((name, oid, int(size), mode))
         names.add(name.casefold())
+    if scope and any(not any(included(entry[0], [p]) for entry in entries) for p in scope):
+        raise ValueError("部分构建范围未命中任何已提交文件")
+    return read_blobs(root, entries)
+
+
+def read_blobs(root, entries):
     stream = io.BytesIO(git(root, "cat-file", "--batch", input=b"".join(x[1]+b"\n" for x in entries)))
     blobs, executable = {}, set()
     for name, oid, size, mode in entries:

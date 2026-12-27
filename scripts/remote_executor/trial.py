@@ -8,6 +8,7 @@ from .cloud import canonical
 from .diagnosis import analyze
 
 TARGETS = {
+    "maven8": ("src/test/java/InsightOpsRegressionTest.java", "使用 Java 8 和 JUnit 4，公开类 InsightOpsRegressionTest。"),
     "frontend": ("insightops-regression.test.mjs", "使用项目已有测试框架，ES 模块格式，独立测试文件放在根目录。"),
     "pytest": ("test_insightops_regression.py", "使用 pytest，函数名 test_insightops_regression。"),
     "maven": ("src/test/java/InsightOpsRegressionTest.java", "使用 JUnit 5，类名 InsightOpsRegressionTest。"),
@@ -57,7 +58,10 @@ def repair(task, files, executable, builder, folder, chosen, edit, first,
         problem = ""
         failure = None
         trial_result = builder.run(candidate, executable, output / "candidate")
-        if (not trial_result["passed"] or not same_tests(first, trial_result)
+        matched = same_tests(first, trial_result) if first["cases"] else (
+            initial and trial_result["executed"] > 0 and
+            trial_result["executed"] == len(set(map(tuple, trial_result["cases"]))))
+        if (not trial_result["passed"] or not matched
                 or trial_result["skipped"] > first["skipped"]):
             problem = "候选未通过原有测试、缺少原用例或增加跳过项"
             failure = analyze(output / "candidate", trial_result, chosen)

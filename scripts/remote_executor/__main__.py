@@ -180,7 +180,7 @@ def main():
     resume = commands.add_parser("resume", help="核对身份、任务和授权路径后从断点继续")
     resume.add_argument("folder", type=Path)
     doctor = commands.add_parser("doctor", help="检测本机环境，按需下载缺失镜像")
-    doctor.add_argument("--repair", nargs="+", choices=("pytest", "maven", "frontend"))
+    doctor.add_argument("--repair", nargs="+", choices=("pytest", "maven", "maven8", "frontend"))
     args = p.parse_args()
     if args.action == "analyze":
         print(display(workspace.describe(workspace.analyze(args.repo, args.query))))

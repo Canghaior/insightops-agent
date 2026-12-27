@@ -77,6 +77,8 @@ class Cloud:
         raise ValueError("任务不存在、尚未就绪、已被更正或已有结果")
 
     def check_baseline(self, task, tool, files):
+        if tool == "maven8":
+            raise ValueError("旧版 JDK 仅允许在本机隔离构建")
         baseline = task.get("engineeringBaselineId")
         if bool(baseline) != (tool == "maven"):
             raise ValueError("Maven 任务必须绑定冻结基线，其他工具链不可使用 Maven 基线")

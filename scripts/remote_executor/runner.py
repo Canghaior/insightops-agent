@@ -27,6 +27,7 @@ def check_task(cloud, task):
 
 def save(folder, identity, task, rev, tool, first, second, reason, patch):
     executed = first is not None and first["executed"] > 0
+    verified = executed or bool(patch and identity == {"origin": "local"} and second and second["passed"])
     details = []
     if first:
         details.append("基线 " + describe(first))
@@ -51,19 +52,20 @@ def save(folder, identity, task, rev, tool, first, second, reason, patch):
                        f'估算人民币 {model.get("estimatedCny", "未知")}')
     review = "需维护者复核业务验收条件。未更改原仓库。"
     if patch:
-        details.append("候选构建通过，基线实际执行的用例均再次执行。")
+        details.append("候选构建通过，基线实际执行的用例均再次执行。" if executed else
+                       "原版编译或收集失败，候选已运行测试并通过，无法逐项对照原版。")
     if not second and not reason:
         details.append("仅验证原提交，未试改。")
     version = uid(task["id"])
     request = str(uuid.uuid5(uuid.NAMESPACE_URL, "insightops:desktop:v1:" + version))
     command = dict(requestId=request, previousVerificationVersionId=None,
-                   status="EXECUTED" if executed else "BLOCKED", impact="INCONCLUSIVE",
+                   status="EXECUTED" if verified else "BLOCKED", impact="INCONCLUSIVE",
                    method="桌面执行器 / 断网 Docker / " + tool,
                    environment=first["image"] if first else tool,
-                   observation="\n".join(details) if executed else "",
-                   limits=review, blocker="" if executed else "\n".join(details)[:1000],
-                   executedBy="InsightOps 桌面执行器" if executed else None,
-                   executedAt=datetime.now(timezone.utc).isoformat() if executed else None,
+                   observation="\n".join(details) if verified else "",
+                   limits=review, blocker="" if verified else "\n".join(details)[:1000],
+                   executedBy="InsightOps 桌面执行器" if verified else None,
+                   executedAt=datetime.now(timezone.utc).isoformat() if verified else None,
                    sourceRevision=rev, candidateRevision="patch sha256 " + digest(patch) if patch else "",
                    unfinished=reason or review, uploadIds=[])
     packet = dict(identity=identity, report=uid(task["reportId"]), version=version,
@@ -121,9 +123,8 @@ def _run(cloud, task, repo, rev, tool, folder, edit, chosen, files, executable, 
         initial = None
         if not first["passed"]:
             initial = diagnosis.analyze(folder / "baseline", first, chosen or {})
-        if initial and not (repair_failed and edit and first["executed"] > 0 and first["failed"] > 0
-                            and not first.get("invalidEvidence") and initial["kind"] not in ("dependency", "import")
-                            and first["exitCode"] in (1, 8) and not regression):
+        if initial and not (repair_failed and edit and not regression and
+                            diagnosis.can_repair(first, initial, edit, cloud.identity() == {"origin": "local"})):
             reason = "基线失败，未试改。" + initial["hint"]
         elif first["executed"] != len(set(map(tuple, first["cases"]))):
             reason = "基线有重复的用例标识，无法逐项核对，未试改。"

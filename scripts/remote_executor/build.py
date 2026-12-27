@@ -15,11 +15,13 @@ from .cloud import canonical, digest
 from . import frontend
 
 IMAGES = {"pytest": "insightops-local-toolchains:20261129",
+          "maven8": "maven:3.9.11-eclipse-temurin-8",
           "frontend": frontend.NODE,
           "browser": frontend.BROWSER,
           "cmake": "insightops-local-toolchains:20261129",
           "maven": "maven:3.9.11-eclipse-temurin-21"}
 COMMANDS = {
+    "maven8": "mvn -B -ntp -o -Dmaven.repo.local=/offline-repo test",
     "browser": frontend.BROWSER_COMMAND,
     "frontend": frontend.COMMAND,
     "pytest": ("PYTHONPATH=/tmp/project:/tmp/project/src python3 -m pytest "
@@ -193,7 +195,7 @@ class Builder:
     def __init__(self, tool, cache=None, files=None):
         self.tool = tool
         self.cache = cache
-        if tool == "maven" and (not cache or not (cache / "org/apache/maven").is_dir()
+        if tool in ("maven", "maven8") and (not cache or not (cache / "org/apache/maven").is_dir()
                                 or (cache / "settings.xml").exists() or (cache / ".git").exists()):
             raise ValueError("Maven 需要专用的离线依赖缓存")
         tag = frontend.inputs(files)[0] if tool == "frontend" else IMAGES[tool]
@@ -218,7 +220,7 @@ class Builder:
             materialize(root, files, executable)
             root.chmod(0o755)
             mounts = [(root, "/source")]
-            if self.tool == "maven":
+            if self.tool in ("maven", "maven8"):
                 mounts.append((self.cache.resolve(), "/offline-repo"))
             args = [*DOCKER, "run", "--rm", "--pull=never", "--name", name, "--network=none",
                     "--cap-drop=ALL", "--security-opt=no-new-privileges", "--read-only",
@@ -230,7 +232,7 @@ class Builder:
                     raise ValueError("挂载路径不能含逗号")
                 args.extend(["--mount", f"type=bind,source={path},target={dest},readonly"])
             # All shell text is fixed here. Neither task/model text nor paths are interpolated.
-            pattern = ("-path '*/target/surefire-reports/TEST-*.xml'" if self.tool == "maven"
+            pattern = ("-path '*/target/surefire-reports/TEST-*.xml'" if self.tool in ("maven", "maven8")
                        else "-path './tests.xml'")
             setup = ("set -e; mkdir /tmp/project; cd /tmp/project; cp -R /source/. .; "
                      "chmod -R u+w .; rm -f ./tests.xml; ")
@@ -252,6 +254,9 @@ class Builder:
             if len(raw) > 12 * 1024**2:
                 raise ValueError("测试报告超过上限")
             result.update(reports(raw, output if self.tool == "browser" else None))
+            if (self.tool == "pytest" and code == 2 and b"during collection" in log
+                    and result["cases"] == result["failures"] and all(not c[0] for c in result["cases"])):
+                result.update(collectionErrors=result["failures"], executed=0, cases=[])
             if self.tool == "browser":
                 if sorted(result["cases"]) != [["browser", "desktop"], ["browser", "mobile"]]:
                     raise ValueError("缺少双视口浏览器结果")

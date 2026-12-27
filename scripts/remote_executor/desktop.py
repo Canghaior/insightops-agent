@@ -390,7 +390,8 @@ class Desktop:
 
     def tools(self):
         row = self.line("工具链")
-        self.tool = ttk.Combobox(row, state="readonly", values=tuple(IMAGES))
+        self.tool = ttk.Combobox(row, state="readonly", values=tuple(
+            k for k in IMAGES if self.cloud is None or k != "maven8"))
         self.tool.pack(side="left", expand=True, fill="x")
         self.tool.current(0)
         self.button(row, "准备前端依赖", self.prepare_frontend)

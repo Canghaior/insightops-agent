@@ -5,7 +5,7 @@ import re
 import subprocess
 import tempfile
 
-from .cloud import digest
+from .cloud import canonical, digest
 
 NODE = "node:24-bookworm-slim"
 BROWSER = "mcr.microsoft.com/playwright:v1.66.1-noble"
@@ -25,39 +25,93 @@ COMMAND = (
 )
 
 
+KEYS = ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies")
+
+
+def clean_manifest(package):
+    for k in KEYS:
+        for name, spec in package.get(k, {}).items():
+            if (not re.fullmatch(r"(?:@[\w.-]+/)?[\w.-]+", name) or not isinstance(spec, str)
+                    or not re.fullmatch(r"[\w\d.~^=<>+*| -]+", spec)):
+                raise ValueError("仅支持公共包名称及版本范围")
+    return {k: package[k] for k in KEYS if k in package}
+
+
+def alternative(lock, data, clean):
+    if len(data) > 4 * 1024**2:
+        raise ValueError("锁文件超过 4 MiB")
+    text = data.decode("utf8").replace("\r\n", "\n")
+    scrubbed = text
+    if lock == "yarn.lock":
+        urls = re.findall(r'(?m)^\s+resolved "(https://registry\.(?:npmjs\.org|yarnpkg\.com)/[\w@./%+-]+\.tgz(?:#[a-f0-9]{40})?)"$', text)
+        if ("# yarn lockfile v1" not in text or not urls
+                or len(urls) != len(re.findall(r"(?m)^\s+integrity sha512-[A-Za-z\d+/]{86}==$", text))):
+            raise ValueError("需要 Yarn Classic v1 公共包及 SHA512 锁文件")
+        scrubbed = re.sub(r'(?m)^\s+resolved "https://registry\.(?:npmjs\.org|yarnpkg\.com)/[\w@./%+-]+\.tgz(?:#[a-f0-9]{40})?"$', "", text)
+    elif (not re.search(r"""(?m)^lockfileVersion: ['"]?9\.0['"]?$""", text)
+          or "integrity: sha512-" not in text or re.search(r"(?im)\b(tarball|repo|directory|patchedDependencies):", text)):
+        raise ValueError("需要 pnpm v9 格式公共包锁文件")
+    if re.search(r"(?i)://|\b(?:file|link|github|git|workspace|patch|portal):|git@|\\|\$\{|\.\./", scrubbed):
+        raise ValueError("拒绝外部地址、脚本替换和本地依赖")
+    manifests = {"package.json": clean, lock: text}
+    return "insightops-npm:" + digest(canonical(manifests))[:32], manifests
+
+
 def inputs(files):
     if "package.json" not in files or any("node_modules" in p.split("/") for p in files):
         raise ValueError("需要根目录 package.json，不能提交 node_modules")
     raw = files["package.json"]
     package = json.loads(raw)
-    keys = ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies")
-    if not any(package.get(k) for k in keys):
+    keys = KEYS
+    spaces = package.get("workspaces", [])
+    locks = [name for name in ("package-lock.json", "pnpm-lock.yaml", "yarn.lock") if name in files]
+    if len(locks) > 1:
+        raise ValueError("仅允许一种包管理器锁文件")
+    if not spaces and not any(package.get(k) for k in keys):
         return NODE, {}
+    clean = clean_manifest(package)
+    clean.update(name="io-dependencies", version="1.0.0", private=True)
+    if locks and locks[0] != "package-lock.json" and not spaces:
+        return alternative(locks[0], files[locks[0]], clean)
     lock = files.get("package-lock.json")
     if not lock:
         raise ValueError("前端依赖需要已提交的 npm package-lock.json")
     data = json.loads(lock)
     packages = data.get("packages", {})
-    if (package.get("workspaces") or data.get("lockfileVersion") not in (2, 3)
+    if (data.get("lockfileVersion") not in (2, 3)
             or "" not in packages or len(packages) > 4000):
         raise ValueError("仅支持单项目 npm v2/v3 锁文件")
+    children = {}
+    if spaces:
+        if (not isinstance(spaces, list) or not set(spaces) <= {"packages/*", "apps/*"}):
+            raise ValueError("仅支持 packages/* 和 apps/* 的 npm 工作区")
+        clean["workspaces"] = spaces
+        for file in files:
+            if re.fullmatch(r"(?:apps|packages)/[\w-]+/package\.json", file) and file.split("/")[0]+"/*" in spaces:
+                child = json.loads(files[file])
+                item = clean_manifest(child)
+                if not re.fullmatch(r"(?:@[\w.-]+/)?[\w.-]+", child.get("name", "")):
+                    raise ValueError("无效的工作区包名")
+                item.update(name=child["name"], version=child.get("version", "0.0.0"), private=True)
+                children[file[:-13]] = item
+        if not children or len(children) > 32 or not children.keys() <= packages.keys():
+            raise ValueError("工作区清单与锁文件不一致")
     for path, meta in packages.items():
         if not path:
+            continue
+        if path in children:
+            continue
+        if (meta.get("link") is True and meta.get("resolved") in children and
+                path == "node_modules/" + children[meta["resolved"]]["name"]):
             continue
         if (not path.startswith("node_modules/") or meta.get("link") or ".." in path.split("/")
                 or not re.fullmatch(r"https://registry\.npmjs\.org/[\w@./%+-]+\.tgz", meta.get("resolved", ""))
                 or not re.fullmatch(r"sha512-[A-Za-z\d+/]{86}==", meta.get("integrity", ""))):
             raise ValueError("仅允许带 SHA512 完整性记录的公共 npm tarball，不接受私有依赖或链接")
-    for k in keys:
-        for spec in package.get(k, {}).values():
-            if not re.fullmatch(r"[\w\d.~^=<>+*| -]+", spec):
-                raise ValueError("仅支持公共包版本范围")
-    # Only dependency manifests, never repository scripts, .npmrc or source files.
-    clean = {k: package[k] for k in keys if k in package}
-    clean.update(name="io-dependencies", version="1.0.0", private=True)
-    safe_lock = dict(lockfileVersion=3, packages={**packages, "": clean})
-    tag = "insightops-npm:" + digest(raw + b"\0" + lock)[:32]
-    return tag, {"package.json": clean, "package-lock.json": safe_lock}
+    safe_lock = dict(lockfileVersion=3, packages={**packages, **children, "": clean})
+    tag = "insightops-npm:" + digest(raw + b"\0" + lock + (canonical(children) if children else b""))[:32]
+    return tag, {"package.json": clean, "package-lock.json": safe_lock,
+                 **{k + "/package.json": v for k, v in children.items()}}
 
 
 def browser_inputs(files):
@@ -108,7 +162,9 @@ def prepare(files, docker, browser=False):
         return NODE
     with tempfile.TemporaryDirectory() as tmp:
         for name, data in manifests.items():
-            (Path(tmp) / name).write_text(json.dumps(data), encoding="utf8")
+            target = Path(tmp) / "manifests" / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes((data if isinstance(data, str) else json.dumps(data)).encode())
         recipe = f"FROM {BROWSER if browser else NODE}\n"
         if browser:
             (Path(tmp) / "browser.cjs").write_bytes(BROWSER_SCRIPT.read_bytes())
@@ -116,9 +172,16 @@ def prepare(files, docker, browser=False):
                        "RUN npm install --ignore-scripts --no-audit --no-fund playwright-core@1.66.1\n"
                        "COPY browser.cjs ./\n")
         if manifests:
-            recipe += ("WORKDIR /opt/io\nCOPY package*.json ./\n"
-                       "RUN npm ci --ignore-scripts --no-fund --no-audit --fetch-retries=1"
-                       " --registry=https://registry.npmjs.org && npm cache clean --force\n")
+            recipe += "WORKDIR /opt/io\nCOPY manifests/ ./\n"
+            if "pnpm-lock.yaml" in manifests:
+                recipe += ("RUN npm install -g pnpm@10.34.10 --ignore-scripts --no-fund --no-audit"
+                           " && pnpm install --frozen-lockfile --ignore-scripts --registry=https://registry.npmjs.org\n")
+            elif "yarn.lock" in manifests:
+                recipe += ("RUN npm install -g --force yarn@1.22.22 --ignore-scripts --no-fund --no-audit"
+                           " && yarn install --frozen-lockfile --ignore-scripts --non-interactive\n")
+            else:
+                recipe += ("RUN npm ci --ignore-scripts --no-fund --no-audit --fetch-retries=1"
+                           " --registry=https://registry.npmjs.org && npm cache clean --force\n")
         (Path(tmp) / "Dockerfile").write_text(recipe, encoding="ascii")
         subprocess.run([*docker, "build", "--pull=false", "-t", tag, "."], cwd=tmp, check=True, timeout=600)
     return tag

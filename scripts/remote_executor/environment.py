@@ -65,7 +65,7 @@ def check(cache=None):
 
 
 def repair(keys, notify=lambda text: None):
-    allowed = {"pytest", "maven", "maven8", "frontend"}
+    allowed = {"pytest", "maven", "maven8", "gradle", "frontend"}
     if not keys or not set(keys) <= allowed:
         raise ValueError("仅支持修复列出的工具链")
     if not docker_ready()[0]:
@@ -82,6 +82,8 @@ def repair(keys, notify=lambda text: None):
         if not ok or not image_exists(target):
             raise RuntimeError(f"{target} 准备失败，请检查镜像源、磁盘与 Docker 网络后重试")
     checks = list(check())
+    if "gradle" in keys:
+        checks.append(Check("gradle", "Gradle 8 / Java 21", image_exists(IMAGES["gradle"]), IMAGES["gradle"]))
     if "maven8" in keys:
         checks.append(Check("maven8", "旧版 Java 8", image_exists(IMAGES["maven8"]), IMAGES["maven8"]))
     return checks

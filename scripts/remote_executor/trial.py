@@ -8,6 +8,7 @@ from .cloud import canonical
 from .diagnosis import analyze
 
 TARGETS = {
+    "gradle": ("src/test/java/InsightOpsRegressionTest.java", "使用项目自带的 JUnit，公开类 InsightOpsRegressionTest。"),
     "maven8": ("src/test/java/InsightOpsRegressionTest.java", "使用 Java 8 和 JUnit 4，公开类 InsightOpsRegressionTest。"),
     "frontend": ("insightops-regression.test.mjs", "使用项目已有测试框架，ES 模块格式，独立测试文件放在根目录。"),
     "pytest": ("test_insightops_regression.py", "使用 pytest，函数名 test_insightops_regression。"),

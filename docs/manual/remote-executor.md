@@ -20,7 +20,7 @@
 
 ### 前端项目
 
-支持以 Git 根目录为项目根的 npm 单项目。使用 `docker pull node:24-bookworm-slim` 准备运行环境。选择 `frontend`，点击「准备前端依赖」。有依赖的项目需提交 package-lock.json v2/v3，当前仅支持带 SHA512 的公共 registry.npmjs.org 包，下载时禁用安装脚本。安装依赖需要联网，真正运行测试时断网。锁文件或依赖声明变更后重新准备。无依赖的项目可直接使用 Node 内置测试。未支持 pnpm、Yarn、私有依赖、npm workspaces 或自定义安装钩子。
+使用 `docker pull node:24-bookworm-slim` 准备运行环境。选择 `frontend`，点击「准备前端依赖」。以 Git 根为项目根，有依赖时只提交一种锁文件。支持 npm 锁 v2/v3、pnpm 10 的 v9 锁和 Yarn Classic v1 锁。仅处理公共 registry 的常规依赖，禁用安装脚本，拒绝私有源、Git 链接与本地依赖。npm 另支持扁平安装的 packages/*、apps/* 工作区，至多 32 个子包。复杂额外安装规则、嵌套副本、pnpm workspace 和 Yarn Berry 不在范围内。准备时联网，执行测试时断网。锁文件或依赖声明变更后请重新准备。无依赖的项目可直接使用 Node 内置测试。
 
 安装了 Vitest 时使用 Vitest，否则用 node --test。存在根目录 index.html 和 Vite 时，在用例成功后再执行 Vite 构建。支持 Vue 单文件组件、React JSX/TSX 和 JS/TS 源码。
 
@@ -29,6 +29,8 @@
 打开「环境检测与修复」查看 Git、Docker 引擎、三套基础镜像、Maven 缓存和磁盘。「一键准备缺失镜像」可构建 Python/C++ 工具链，下载 Maven 和 Node。Git、Docker Desktop 需通过安装入口自行安装。Maven 依赖由项目维护者准备。浏览器镜像与项目依赖单独准备。
 
 ### 本机 Java 工程
+
+Gradle 项目先运行 `python -m scripts.remote_executor doctor --repair gradle`。在本机选择 gradle，以 Gradle 8.11.1、JDK 21 断网执行根目录 test，收集各模块标准 build/test-results/test/TEST-*.xml。不使用工程 Wrapper 获取新版本。可将「构建缓存」指定为只含所需 modules-2 的独立缓存父目录，或使用工程内的本地 jar。请勿选择含认证信息的目录。
 
 旧 Java 工程可先运行 `python -m scripts.remote_executor doctor --repair maven8`，在本机选择 `maven8` 和独立的离线依赖缓存，使用 JDK 8、Maven 3.9.11 和项目自己的测试。自动生成回归时使用 JUnit 4。默认 `maven` 仍使用 JDK 21。两个版本都不会自动更改 POM 或下载工程依赖。
 
@@ -80,13 +82,21 @@
 
 每单 1 至 20 项，按原提交独立执行，不会自动串接补丁。默认遇到失败就停止，设置 continueOnFailure 为 true 可继续后续项。任务可以指定 create 新文件、regression 独立回归或 cache 专用 Maven 缓存绝对路径。重新选择同一任务单可恢复中断并跳过已有结果，运行记录在任务历史。若需从头重跑，请更改 name，重新确认模型费用。发布补丁前仍需逐项复核。
 
+### 审阅与交付
+
+打开有通过记录的候选补丁，复核后创建本机分支，再点「生成交付包」填写目标分支。工具会检查父提交、差异范围、补丁回放得到的目录树、候选快照和测试记录，再生成 review.md、review.json、candidate.patch、ci.json 和 draft-pr.json。若存在冲突标记、空白错误、额外修改或记录不一致，会停止交付。局部构建会标注范围。人工仍需判断业务行为、升级兼容性和回退方案。
+
+命令行使用 `python -m scripts.remote_executor review <任务目录> --repo <仓库> --base-branch <目标分支>`。加 `--repository owner/name` 可联网查询该提交的 GitHub Actions。只有额外指定 `--open-draft` 并键入 DRAFT 才尝试创建或复用草稿 PR，需已有匹配的远端分支和授权的 GITHUB_TOKEN。程序不会推送分支或合并。无 CI 记录时请单独确认。
+
 ### 客户端更新与稳定性复测
 
 「更新」中填写受信任的本地目录或 HTTPS 目录地址。默认关闭，清空即可停用。启用后立即、每次启动及每 6 小时检查签名清单，自动下载较新版本，核对版本、大小和 SHA256。安装前再次验签和核对文件，在未登录且没有运行任务时确认打开安装向导。便携版也会打开安装向导。更新清单签名与 Windows 系统代码签名相互独立。
 
 发布维护者使用已初始化签名钥匙的 Windows 账号，安装 pywin32，在更新版本并构建后运行 `python scripts/sign_desktop.py --release <输出目录>`。将 desktop-update.json 与 InsightOps-Setup.exe 放到同一更新目录。签名钥匙由当前用户的 DPAPI 保护，位于 `%LOCALAPPDATA%\InsightOps\Signing`，不要放入仓库或分发。更换密钥需要重新分发带新公钥的受信客户端。
 
-开发者可在已装依赖、psutil 和 pytest 工具链的机器运行 `python scripts/tests/soak_executor.py --out <全新目录> --seconds 7200`。该测试会创建合成仓库、临时本机回环服务和本机任务，模拟进程退出和间歇故障。结果见 stats.json。
+正式发行时可向 package.ps1 传入 `-SigningThumbprint <证书指纹>` 和可选的 `-TimestampServer <时间戳服务URL>`。证书需要在当前用户个人证书库中，客户端及安装包使用 SHA256 签名并核验，校验失败将停止打包。未指定时只生成无 Authenticode 签名的内部构建。
+
+开发者可在已装依赖、psutil 和 pytest 工具链的机器运行 `python scripts/tests/soak_executor.py --out <全新目录> --seconds 259200`。该测试会创建合成仓库、临时本机回环服务和本机任务，模拟进程退出和间歇故障。结果见 stats.json 及 24h.json、72h.json。连续测试需检查进程退出码、错误日志和最大采样间隔。
 
 ### 命令行示例
 

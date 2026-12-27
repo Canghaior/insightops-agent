@@ -139,6 +139,12 @@ def main():
     branch = commands.add_parser("branch", help="仅在本机新建补丁分支，不切换分支或推送")
     branch.add_argument("folder", type=Path)
     branch.add_argument("--repo", type=Path, required=True)
+    review = commands.add_parser("review", help="核对已测分支，生成交付包并可选关联 GitHub CI")
+    review.add_argument("folder", type=Path)
+    review.add_argument("--repo", type=Path, required=True)
+    review.add_argument("--base-branch", required=True)
+    review.add_argument("--repository", help="GitHub owner/name，省略则仅生成本地交付包")
+    review.add_argument("--open-draft", action="store_true")
     commands.add_parser("reports", help="列出最近 50 份报告")
     commands.add_parser("tasks", help="查看最新就绪且没有回执的版本").add_argument("report", type=uid)
     commands.add_parser("submit", help="从原目录重试结果上传").add_argument("folder", type=Path)
@@ -186,8 +192,17 @@ def main():
     resume = commands.add_parser("resume", help="核对身份、任务和授权路径后从断点继续")
     resume.add_argument("folder", type=Path)
     doctor = commands.add_parser("doctor", help="检测本机环境，按需下载缺失镜像")
-    doctor.add_argument("--repair", nargs="+", choices=("pytest", "maven", "maven8", "frontend"))
+    doctor.add_argument("--repair", nargs="+", choices=("pytest", "maven", "maven8", "gradle", "frontend"))
     args = p.parse_args()
+    if args.action == "review":
+        from . import handoff
+        if args.open_draft:
+            preview(args.folder)
+            print(display(args.repository), "目标分支", display(args.base_branch))
+            if input("确认向以上 GitHub 仓库创建草稿 PR，请输入 DRAFT > ") != "DRAFT":
+                return
+        print(handoff.prepare(args.repo, args.folder, args.base_branch, args.repository, args.open_draft))
+        return
     if args.action == "impact":
         from . import impact
         print(display(impact.display(impact.trace(args.repo, args.target, args.query, args.depth))))

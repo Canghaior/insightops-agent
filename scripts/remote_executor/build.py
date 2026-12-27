@@ -15,12 +15,15 @@ from .cloud import canonical, digest
 from . import frontend
 
 IMAGES = {"pytest": "insightops-local-toolchains:20261129",
+          "gradle": "gradle:8.11.1-jdk21",
           "maven8": "maven:3.9.11-eclipse-temurin-8",
           "frontend": frontend.NODE,
           "browser": frontend.BROWSER,
           "cmake": "insightops-local-toolchains:20261129",
           "maven": "maven:3.9.11-eclipse-temurin-21"}
 COMMANDS = {
+    "gradle": ("gradle --offline --no-daemon --max-workers=2 --gradle-user-home /tmp/gradle "
+               "-Dorg.gradle.jvmargs=-Xmx512m test"),
     "maven8": "mvn -B -ntp -o -Dmaven.repo.local=/offline-repo test",
     "browser": frontend.BROWSER_COMMAND,
     "frontend": frontend.COMMAND,
@@ -78,6 +81,12 @@ def included(name, paths):
 def snapshot(root, rev, scope=()):
     if head(root) != rev:
         raise ValueError("本机 HEAD 不再匹配已授权提交")
+    return at_revision(root, rev, scope)
+
+
+def at_revision(root, rev, scope=()):
+    if not re.fullmatch("[a-f0-9]{40}", rev):
+        raise ValueError("必须使用完整提交标识")
     scope = scopes(scope)
     entries, names, total = [], set(), 0
     for row in git(root, "ls-tree", "-rlz", rev).split(b"\0"):
@@ -222,11 +231,18 @@ class Builder:
             mounts = [(root, "/source")]
             if self.tool in ("maven", "maven8"):
                 mounts.append((self.cache.resolve(), "/offline-repo"))
+            if self.tool == "gradle" and self.cache and (self.cache / "modules-2").is_dir():
+                modules = self.cache / "modules-2"
+                if modules.is_symlink() or not modules.resolve().is_relative_to(self.cache.resolve()):
+                    raise ValueError("请使用非链接的 Gradle 缓存")
+                mounts.append((modules.resolve(), "/gradle-cache/modules-2"))
             args = [*DOCKER, "run", "--rm", "--pull=never", "--name", name, "--network=none",
                     "--cap-drop=ALL", "--security-opt=no-new-privileges", "--read-only",
                     "--pids-limit=256", "--memory=2g", "--cpus=2", "--user=65534:65534",
                     "--tmpfs=/tmp:rw,nosuid,nodev,exec,size=1024m,mode=1777", "-e", "HOME=/tmp",
                     "-e", "MAVEN_OPTS=-Duser.home=/tmp", "--log-driver=none"]
+            if self.tool == "gradle" and len(mounts) > 1:
+                args.extend(["-e", "GRADLE_RO_DEP_CACHE=/gradle-cache"])
             for path, dest in mounts:
                 if "," in str(path):
                     raise ValueError("挂载路径不能含逗号")
@@ -234,10 +250,13 @@ class Builder:
             # All shell text is fixed here. Neither task/model text nor paths are interpolated.
             pattern = ("-path '*/target/surefire-reports/TEST-*.xml'" if self.tool in ("maven", "maven8")
                        else "-path './tests.xml'")
+            if self.tool == "gradle":
+                pattern = "-path '*/build/test-results/test/TEST-*.xml'"
             setup = ("set -e; mkdir /tmp/project; cd /tmp/project; cp -R /source/. .; "
                      "chmod -R u+w .; rm -f ./tests.xml; ")
             script = (setup +
                       "find . -type f -path '*/target/surefire-reports/TEST-*.xml' -delete; "
+                      "find . -type f -path '*/build/test-results/test/TEST-*.xml' -delete; "
                       "code=0; ( " + COMMANDS[self.tool] + " ) >&2 || code=$?; "
                       "find . -type f " + pattern + " -print0 | tar --null -T - -cf -; exit $code")
             if self.tool == "browser":

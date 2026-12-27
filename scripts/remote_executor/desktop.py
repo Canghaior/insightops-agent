@@ -301,6 +301,7 @@ class Desktop:
         row = self.line()
         self.button(row, "检查并试改", self.start)
         self.button(row, "批量任务 / 续跑", self.batch_dialog)
+        self.button(row, "生成交付包", self.review_branch)
         self.button(row, "打开本机记录", self.open_record)
         self.button(row, "创建本机分支", self.branch)
         self.button(row, "返回登录", self.form)
@@ -316,6 +317,17 @@ class Desktop:
         query = simpledialog.askstring("工程分析", "输入符号、路径或关键词，留空只查看目录与工程清单")
         if query is not None:
             self.work(lambda: workspace.describe(workspace.analyze(repo, query)), self.show, "正在本机检索提交…")
+
+    def review_branch(self):
+        from . import handoff
+        if not self.folder or not self.repo.get().strip() or not (self.folder / "candidate.patch").exists():
+            self.status.set("请先打开已创建本机分支的试改记录")
+            return
+        name = simpledialog.askstring("本机交付", "填写 PR 的目标分支名称。只生成本地审阅材料，不联网。")
+        if name:
+            folder, repo = self.folder, Path(self.repo.get()).resolve()
+            self.work(lambda: handoff.prepare(repo, folder, name),
+                      lambda dest: self.show(str(dest) + "\n\n" + (dest / "review.md").read_text("utf8")))
 
     def dependencies(self):
         from . import impact
@@ -401,7 +413,7 @@ class Desktop:
         self.status.set("本机模式 · 不连接工作台，不调用模型")
         self.repo = self.entry("Git 仓库", browse=True)
         self.tools()
-        self.cache = self.entry("Maven 缓存", str(Path.home() / ".m2/repository"), browse=True)
+        self.cache = self.entry("构建缓存", str(Path.home() / ".m2/repository"), browse=True)
         ttk.Label(self.page, text="仅在断网 Docker 容器运行可信工程已提交的测试。结果保存在本机。").pack(anchor="w", pady=10)
         actions = self.line()
         self.button(actions, "运行测试", self.local_test)
@@ -497,7 +509,7 @@ class Desktop:
     def scope(self):
         self.repo = self.entry("Git 仓库", browse=True)
         self.tools()
-        self.cache = self.entry("Maven 缓存", str(Path.home() / ".m2/repository"), browse=True)
+        self.cache = self.entry("构建缓存", str(Path.home() / ".m2/repository"), browse=True)
         self.edit = self.entry("可改文件", action=("依赖与测试", self.dependencies) if self.cloud is None else None)
         self.create = self.entry("新建文件")
         self.context = self.entry("只读文件")

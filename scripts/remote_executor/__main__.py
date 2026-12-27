@@ -145,6 +145,8 @@ def main():
     review.add_argument("--base-branch", required=True)
     review.add_argument("--repository", help="GitHub owner/name，省略则仅生成本地交付包")
     review.add_argument("--open-draft", action="store_true")
+    review.add_argument("--require-ci", action="append", default=[], metavar="WORKFLOW",
+                        help="仅当指定工作流在候选提交上的所有运行均成功才交付，可重复")
     commands.add_parser("reports", help="列出最近 50 份报告")
     commands.add_parser("tasks", help="查看最新就绪且没有回执的版本").add_argument("report", type=uid)
     commands.add_parser("submit", help="从原目录重试结果上传").add_argument("folder", type=Path)
@@ -201,7 +203,8 @@ def main():
             print(display(args.repository), "目标分支", display(args.base_branch))
             if input("确认向以上 GitHub 仓库创建草稿 PR，请输入 DRAFT > ") != "DRAFT":
                 return
-        print(handoff.prepare(args.repo, args.folder, args.base_branch, args.repository, args.open_draft))
+        print(handoff.prepare(args.repo, args.folder, args.base_branch, args.repository, args.open_draft,
+                              args.require_ci))
         return
     if args.action == "impact":
         from . import impact

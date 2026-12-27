@@ -870,6 +870,14 @@ insightops-agent/
 
 ## 15. 当前进度总览
 
+### 2026-12-28 桌面执行器 1.3.0 本机验收
+
+- [x] 真实 DeepSeek Pro 规划和修复共 4 次，指定与返回均为 deepseek-v4-pro。基础运费方案首轮失败 1 项，断点恢复后第二轮通过原 4 项，新增独立边界测试后 5 项通过。合计 1,963 Token，估算人民币 0.020924 元。
+- [x] [Spring Boot、Vue 与 H2 示例](scripts/tests/fixtures/spring-vue)在断网环境检验事务回滚。去掉事务的对照组两个视口都失败，恢复后两项通过。
+- [x] 按 15.2 历史试验版本完成 JeeWMS 组合演练。数据库、JVM 统一时区并处理缺失运输单引用，MySQL 5.6.42 与 5.6.51 对比 239 张表及视图。原测试、并发收货、回滚、上下架对账、出库单复核和重复提交通过。保留生产目标版本决策。
+- [x] pnpm 和 Yarn 4 工作区断网验证、指定 CI 结果约束、回环 HTTP 草稿创建和复用已通过。71 项脚本测试通过。修复构建环境缺少 cryptography 时仍产生故障程序的问题。1.2.0 至 1.3.0 升级、启动、卸载通过。未发布到外部。
+- [ ] 1.2.0 后台长测持续运行。24 和 72 小时结果以[综合质量验收](<D:/AGENT-JUNDAO/local-validation/InsightOps/20261228-followup/release/质量验收.md>)为准。[本机报告与适用范围](<D:/AGENT-JUNDAO/local-validation/InsightOps/20261228-followup/release/验收报告.md>)。正式账号、服务器部署、异盘备份和真人试用继续暂缓。
+
 ### 2026-12-27 桌面执行器 1.2.0
 
 - [x] 原三份容器构建已在 [PR 检查](https://github.com/Canghaior/insightops-agent/actions/runs/52071732870) 通过，新增 Windows 打包自检和未发布镜像检查。此处记录的提交为 8bc2126e。

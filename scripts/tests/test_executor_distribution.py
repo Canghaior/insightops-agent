@@ -12,6 +12,38 @@ from unittest.mock import patch
 
 
 class DistributionTest(unittest.TestCase):
+    def test_required_workflows_are_commit_bound(self):
+        run = dict(name="CI", head_sha="abc", status="completed", conclusion="success")
+        ci = dict(status="OBSERVED", commit="abc", runs=[run])
+        handoff.verify_ci(ci, ["CI"])
+        for invalid in (dict(ci, truncated=True), dict(ci, commit="def"), dict(ci, runs=[]),
+                        dict(ci, runs=[run, dict(run, conclusion="failure")]),
+                        dict(ci, runs=[dict(run, status="in_progress")])):
+            self.assertRaises(ValueError, handoff.verify_ci, invalid, ["CI"])
+        self.assertRaises(ValueError, handoff.verify_ci, ci, ["CI", "Missing"])
+
+    def test_workspace_lock_paths(self):
+        files = {"package.json": canonical(dict(name="demo", dependencies={"rates": "workspace:*"})),
+                 "packages/rates/package.json": canonical(dict(name="rates")),
+                 "pnpm-workspace.yaml": b"packages:\n  - 'packages/*'\n"}
+        lock = (b"lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      rates:\n"
+                b"        specifier: workspace:*\n        version: link:packages/rates\n  packages/rates:\n"
+                b"\npackages:\n  is-number@7.0.0:\n    resolution: {integrity: sha512-example}\n")
+        files["pnpm-lock.yaml"] = lock
+        self.assertIn("packages/rates/package.json", frontend.inputs(files)[1])
+        for path in (b"../outside", b"packages/missing", b"../../packages/rates", b"../../../../packages/rates"):
+            files["pnpm-lock.yaml"] = lock.replace(b"link:packages/rates", b"link:" + path)
+            self.assertRaises(ValueError, frontend.inputs, files)
+
+    def test_yarn_berry_workspace_only(self):
+        lock = b'__metadata:\n  version: 8\n  resolution: "demo@workspace:."\n'
+        files = {"package.json": canonical(dict(name="demo", scripts={"install": "untrusted"})),
+                 "yarn.lock": lock}
+        self.assertNotIn("scripts", frontend.inputs(files)[1]["package.json"])
+        for extra in (b'  resolution: "lib@workspace:secret"\n', b'  resolution: "lib@npm:1"\n',
+                      b"  url: https://invalid.example\n"):
+            self.assertRaises(ValueError, frontend.inputs, {**files, "yarn.lock": lock + extra})
+
     def test_yarn_pnpm_and_untrusted_addresses(self):
         integrity = "sha512-" + base64.b64encode(bytes(64)).decode()
         root = {"package.json": b'{"dependencies":{"demo":"1.0.0"}}'}

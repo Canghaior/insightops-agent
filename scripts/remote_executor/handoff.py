@@ -18,6 +18,12 @@ def evidence(folder, repo, revision, scope):
         if saved["source"] != source:
             continue
         result = checkpoint.read(job / "result.json")
+        if result["tool"] == "browser":
+            shots = result.get("screenshots", {})
+            if (set(shots) != {"desktop.png", "mobile.png"} or
+                    any(not (job / key).is_file() or digest((job / key).read_bytes()) != sha
+                        for key, sha in shots.items())):
+                raise ValueError("浏览器截图缺失或已改变")
         if (result["passed"] and result["executed"] and not result["failed"]
                 and digest((job / "result.json").read_bytes()) == saved["result"]
                 and digest((job / "build.log").read_bytes()) == saved["log"]
@@ -26,7 +32,18 @@ def evidence(folder, repo, revision, scope):
     raise ValueError("找不到与分支源码完全匹配的通过记录，请检查本机证据")
 
 
-def prepare(repo, folder, base_branch, github_name=None, publish=False):
+def verify_ci(ci, required):
+    if not required:
+        return
+    if ci.get("truncated") or ci["status"] != "OBSERVED":
+        raise ValueError("CI 记录不完整，无法确认指定工作流")
+    for name in required:
+        runs = [run for run in ci["runs"] if run["head_sha"] == ci["commit"] and run["name"] == name]
+        if not runs or any(r.get("status") != "completed" or r.get("conclusion") != "success" for r in runs):
+            raise ValueError(f"候选提交缺少工作流或存在未通过的运行记录 {name}")
+
+
+def prepare(repo, folder, base_branch, github_name=None, publish=False, required=()):
     packet = checkpoint.read(folder / "packet.json")
     spec = checkpoint.read(folder / "job.json")
     base = spec["revision"]
@@ -61,6 +78,8 @@ def prepare(repo, folder, base_branch, github_name=None, publish=False):
         from scripts.github_upgrade_review import GitHub, read_ci, open_draft
         client = GitHub(github_name, os.getenv("GITHUB_TOKEN"))
         ci = read_ci(client, rev)
+    verify_ci(ci, required)
+    ci["required"] = list(required)
     text = (f"## 工程候选复核\n\n基线 {base}\n\n候选 {rev}\n\n"
             f"变更 {len(changed)} 个文件，补丁 SHA256 {digest(patch)}\n\n"
             f"断网 {proof['tool']} 执行 {proof['executed']} 项，失败 0，跳过 {proof['skipped']} 项。"

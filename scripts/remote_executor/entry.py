@@ -3,10 +3,11 @@ import os
 import sys
 import tkinter as tk
 
-from scripts.remote_executor.desktop import Desktop
-
 
 def main():
+    # Keep application imports inside the frozen self-test error handler.
+    from scripts.remote_executor.desktop import Desktop
+
     os.umask(0o077)
     root = tk.Tk()
     if "--self-test" in sys.argv:

@@ -11,6 +11,18 @@ import json
 
 
 class BrowserTest(unittest.TestCase):
+    def test_spring_requires_an_explicit_entry_and_separate_cache(self):
+        root = Path(__file__).parent / "fixtures/spring-vue"
+        files = {name: (root / name).read_bytes() for name in
+                 ("index.html", "insightops.browser.json", "backend/pom.xml")}
+        tag, _ = frontend.browser_inputs(files)
+        self.assertNotEqual(tag, frontend.browser_inputs({"index.html": b""})[0])
+        for cache in (None, Path.home() / ".m2/repository"):
+            self.assertRaises(ValueError, build.Builder, "browser", cache, files)
+        del files["backend/pom.xml"]
+        files["server.cjs"] = b""
+        self.assertRaises(ValueError, frontend.browser_inputs, files)
+
     def test_backend_requires_explicit_local_contract(self):
         rule = dict(path="/api/orders", method="POST", status=201)
         def validate(api, **extra):

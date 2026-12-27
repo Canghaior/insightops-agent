@@ -20,7 +20,7 @@ IMAGES = {"pytest": "insightops-local-toolchains:20261129",
           "frontend": frontend.NODE,
           "browser": frontend.BROWSER,
           "cmake": "insightops-local-toolchains:20261129",
-          "maven": "maven:3.9.11-eclipse-temurin-21"}
+          "maven": frontend.MAVEN}
 COMMANDS = {
     "gradle": ("gradle --offline --no-daemon --max-workers=2 --gradle-user-home /tmp/gradle "
                "-Dorg.gradle.jvmargs=-Xmx512m test"),
@@ -204,12 +204,19 @@ class Builder:
     def __init__(self, tool, cache=None, files=None):
         self.tool = tool
         self.cache = cache
-        if tool in ("maven", "maven8") and (not cache or not (cache / "org/apache/maven").is_dir()
-                                or (cache / "settings.xml").exists() or (cache / ".git").exists()):
-            raise ValueError("Maven 需要专用的离线依赖缓存")
+        self.command = COMMANDS[tool]
         tag = frontend.inputs(files)[0] if tool == "frontend" else IMAGES[tool]
         if tool == "browser":
             tag = frontend.browser_inputs(files)[0]
+        spring = tool == "browser" and frontend.spring_backend(files)
+        if spring:
+            if cache and cache.resolve() == (Path.home() / ".m2/repository").resolve():
+                raise ValueError("Spring 联合验收请单独指定工程专用离线缓存，不能挂载个人 Maven 仓库")
+            self.command = frontend.SPRING_BUILD + self.command
+        self.maven = tool in ("maven", "maven8") or spring
+        if self.maven and (not cache or not (cache / "org/apache/maven").is_dir()
+                                or (cache / "settings.xml").exists() or (cache / ".git").exists()):
+            raise ValueError("Maven 需要专用的离线依赖缓存")
         try:
             self.image = subprocess.check_output(
                 [*DOCKER, "image", "inspect", tag, "--format", "{{.Id}}"], timeout=20
@@ -229,7 +236,7 @@ class Builder:
             materialize(root, files, executable)
             root.chmod(0o755)
             mounts = [(root, "/source")]
-            if self.tool in ("maven", "maven8"):
+            if self.maven:
                 mounts.append((self.cache.resolve(), "/offline-repo"))
             if self.tool == "gradle" and self.cache and (self.cache / "modules-2").is_dir():
                 modules = self.cache / "modules-2"
@@ -261,14 +268,14 @@ class Builder:
                       "find . -type f " + pattern + " -print0 | tar --null -T - -cf -; exit $code")
             if self.tool == "browser":
                 script = (setup
-                          + "code=0; ( " + COMMANDS["browser"] + " ) >&2 || code=$?; "
+                          + "code=0; ( " + self.command + " ) >&2 || code=$?; "
                           + "cd /tmp; tar -cf - browser.xml desktop.png mobile.png; exit $code")
             args.extend(["--entrypoint", "/bin/sh", self.image, "-c", script])
             code, raw, log = capture(args, name, 300)
         (output / "build.log").write_bytes(log)
         (output / "junit.tar").write_bytes(raw)
         result = dict(tool=self.tool, image=self.image, exitCode=code, xmlArchiveSha256=digest(raw),
-                      command=COMMANDS[self.tool], cases=[], executed=0, failed=0, skipped=0)
+                      command=self.command, cases=[], executed=0, failed=0, skipped=0)
         try:
             if len(raw) > 12 * 1024**2:
                 raise ValueError("测试报告超过上限")

@@ -9,6 +9,12 @@ from unittest.mock import patch
 
 
 class ImpactTest(unittest.TestCase):
+    def test_literal_dynamic_imports_only(self):
+        source = 'importlib.import_module("billing.rates")\n__import__(user_input)'
+        self.assertEqual(list(impact.references("a.py", source)), ["billing/rates"])
+        java = 'Class.forName("shop.Order"); loader.loadClass("shop.Price"); Class.forName(name);'
+        self.assertEqual(list(impact.references("a.java", java)), ["shop.Order", "shop.Price"])
+
     def test_dynamic_window_only_reads_authorized_paths(self):
         data = {f"foo/{i}.py": "x = 3" for i in range(24)}
         data.update({"a.py": "from z import price", "z.py": "price = 3", "tests/test_price.py": "import a"})

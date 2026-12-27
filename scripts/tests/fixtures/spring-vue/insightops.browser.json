@@ -1,0 +1,21 @@
+{
+  "backend": "spring",
+  "requests": [
+    {"method":"GET","path":"/api/count","status":200},
+    {"method":"POST","path":"/api/orders","status":201},
+    {"method":"GET","path":"/api/count","status":200},
+    {"method":"POST","path":"/api/orders","status":409},
+    {"method":"GET","path":"/api/count","status":200}
+  ],
+  "steps": [
+    {"action":"text","selector":"#state","value":"Ready"},
+    {"action":"text","selector":"#count","value":"0"},
+    {"action":"click","selector":"#save"},
+    {"action":"text","selector":"#state","value":"Saved"},
+    {"action":"text","selector":"#count","value":"1"},
+    {"action":"fill","selector":"#units","value":"11"},
+    {"action":"click","selector":"#save"},
+    {"action":"text","selector":"#state","value":"Rejected"},
+    {"action":"text","selector":"#count","value":"1"}
+  ]
+}

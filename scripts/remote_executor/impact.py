@@ -21,7 +21,15 @@ def references(path, source):
                 yield module.replace(".", "/")
             return
         for node in nodes:
-            if isinstance(node, ast.Import):
+            if (isinstance(node, ast.Call) and node.args and isinstance(node.args[0], ast.Constant)
+                    and isinstance(node.args[0].value, str)
+                    and ((isinstance(node.func, ast.Name) and node.func.id == "__import__")
+                         or (isinstance(node.func, ast.Attribute) and node.func.attr == "import_module"
+                             and isinstance(node.func.value, ast.Name) and node.func.value.id == "importlib"))):
+                name = node.args[0].value
+                if re.fullmatch(r"[\w.]+", name) and not name.startswith("."):
+                    yield name.replace(".", "/")
+            elif isinstance(node, ast.Import):
                 for alias in node.names:
                     yield alias.name.replace(".", "/")
             elif isinstance(node, ast.ImportFrom):
@@ -31,6 +39,7 @@ def references(path, source):
                 for name in node.names:
                     yield posixpath.normpath(posixpath.join(mod, name.name))
     elif path.endswith(".java"):
+        yield from re.findall(r'\b(?:Class\.forName|loadClass)\s*\(\s*"([\w.]+)"\s*[,)]', source)
         package = re.search(r"\bpackage\s+([\w.]+)\s*;", source)
         if package:
             for symbol in set(re.findall(r"\b[A-Z][A-Za-z0-9_]*\b", source)):

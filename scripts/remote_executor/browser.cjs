@@ -2,7 +2,7 @@
 const { chromium } = require("playwright-core")
 const { spawn } = require("node:child_process")
 const { setTimeout: delay } = require("node:timers/promises")
-const { readFileSync, writeFileSync, realpathSync, existsSync } = require("node:fs")
+const { readFileSync, writeFileSync, realpathSync, existsSync, readdirSync } = require("node:fs")
 const { resolve, extname, sep } = require("node:path")
 const origin = 'http://127.0.0.1:7788'
 const root = realpathSync(process.argv[2])
@@ -47,12 +47,25 @@ async function run() {
       let failure = ''
       let step = 0
       try {
-        if (plan.backend === 'node') {
-          child = spawn(process.execPath, ['/tmp/project/server.cjs'], {
+        if (plan.backend) {
+          const spring = plan.backend === 'spring'
+          let args = ['/tmp/project/server.cjs']
+          if (spring) {
+            const dir = '/tmp/project/backend/target'
+            const jars = readdirSync(dir).filter(n => n.endsWith('.jar') && !/-(tests|sources|javadoc)\.jar$/.test(n))
+            if (jars.length !== 1) throw new Error('Expected one Spring Boot executable jar')
+            args = ['-Xmx384m', '-jar', resolve(dir, jars[0]), '--server.address=127.0.0.1', '--server.port=7788',
+              '--spring.profiles.active=insightops', '--spring.datasource.driver-class-name=org.h2.Driver',
+              '--spring.datasource.url=jdbc:h2:mem:io_' + name + ';DB_CLOSE_DELAY=-1',
+              '--spring.datasource.username=sa', '--spring.datasource.password=', '--spring.sql.init.mode=always']
+          }
+          child = spawn(spring ? '/opt/java/openjdk/bin/java' : process.execPath, args, {
             env: { ...process.env, HOST: '127.0.0.1', PORT: '7788' }, stdio: 'ignore'
           })
+          let failed = false
+          child.on('error', () => { failed = true })
           let ready = false
-          for (let poll = 0; poll < 50 && child.exitCode === null; poll++) {
+          for (let poll = 0; poll < (spring ? 450 : 50) && !failed && child.exitCode === null; poll++) {
             try {
               const response = await fetch(origin + '/health', { signal: AbortSignal.timeout(300), redirect: 'error' })
               await response.body?.cancel()
@@ -60,7 +73,7 @@ async function run() {
             } catch {}
             await delay(100)
           }
-          if (!ready) throw new Error('Backend unavailable')
+          if (!ready || child.exitCode !== null) throw new Error('Backend unavailable')
         }
         await page.goto(origin + (plan.path || '/'), { waitUntil: 'load', timeout: 12000 })
         for (const { action, selector, value } of plan.steps) {
@@ -97,7 +110,7 @@ async function run() {
         if (new URL(page.url()).origin !== origin || errors.length) throw new Error('Page error')
       } catch (e) {
         failure = '<failure message="browser step ' + step + ' failed"/>'
-        console.error('Browser assertion failed', name, step, e.name)
+        console.error('Browser assertion failed', name, step, e.name, step === 0 ? 'startup' : 'check')
       }
       await page.screenshot({ path: '/tmp/' + name + '.png', animations: 'disabled' })
       await page.close()

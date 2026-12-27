@@ -20,7 +20,9 @@
 
 ### 前端项目
 
-使用 `docker pull node:24-bookworm-slim` 准备运行环境。选择 `frontend`，点击「准备前端依赖」。以 Git 根为项目根，有依赖时只提交一种锁文件。支持 npm 锁 v2/v3、pnpm 10 的 v9 锁和 Yarn Classic v1 锁。仅处理公共 registry 的常规依赖，禁用安装脚本，拒绝私有源、Git 链接与本地依赖。npm 另支持扁平安装的 packages/*、apps/* 工作区，至多 32 个子包。复杂额外安装规则、嵌套副本、pnpm workspace 和 Yarn Berry 不在范围内。准备时联网，执行测试时断网。锁文件或依赖声明变更后请重新准备。无依赖的项目可直接使用 Node 内置测试。
+使用 `docker pull node:24-bookworm-slim` 准备运行环境。选择 `frontend`，点击「准备前端依赖」。以 Git 根为项目根，有依赖时只提交一种锁文件。支持 npm 锁 v2/v3、pnpm 10 的 v9 锁、Yarn Classic v1 和 Yarn 4 的 v8 锁。准备时联网，执行测试时断网。锁文件或依赖声明变更后请重新准备。无依赖的项目可直接使用 Node 内置测试。
+
+npm 扁平安装、pnpm 和 Yarn 4 支持 `apps/*`、`packages/*`，合计最多 32 个子包。pnpm-workspace.yaml 只写 packages 列表，每行一个通配目录。pnpm 与 Yarn 4 支持已声明的同仓包通过 `workspace:*`、`workspace:^`、`workspace:~` 互相引用。Yarn 4 使用 node-modules 模式。禁用安装脚本，不读取个人源配置。需要私有源、任意本地链接、补丁协议、PnP 或自定义插件的项目暂不支持。
 
 安装了 Vitest 时使用 Vitest，否则用 node --test。存在根目录 index.html 和 Vite 时，在用例成功后再执行 Vite 构建。支持 Vue 单文件组件、React JSX/TSX 和 JS/TS 源码。
 
@@ -55,6 +57,12 @@ Gradle 项目先运行 `python -m scripts.remote_executor doctor --repair gradle
 
 在同一个浏览器计划中增加 `"backend": "node"` 和 `"requests": [{"method":"POST","path":"/api/orders","status":201}]`。提交根目录 server.cjs，使用 process.env.HOST 和 process.env.PORT 监听容器回环地址，GET /health 需返回 2xx。每个视口独立启动服务端，前端通过同源 /api/ 请求该服务。测试会按顺序核对接口方法、路径及状态码，还需用 text 或 visible 验证页面结果。支持 value、enabled、hidden 与 uncheck 处理动态表单。计划不得指定外部站点或启动命令。正式账号、外部网络和宿主机服务均不参与。
 
+### Spring Boot、Vue 和数据库联合验收
+
+参考[事务回滚示例](../../scripts/tests/fixtures/spring-vue)。把示例作为独立 Git 项目提交，选择 `browser` 和「准备前端依赖」。计划使用 `"backend": "spring"` 和上述请求断言。前端放在根目录，后端使用 `backend/pom.xml`，打包生成一个可执行 Spring Boot JAR。需要运行时 H2 驱动和 `GET /health`。仅对已审查的示例在副本中执行 `mvn -f backend/pom.xml -Dmaven.repo.local=D:/Temp/orders-cache -DskipTests package`，把专用缓存路径填入「构建缓存」。不要把个人仓库、凭据或真实数据放入缓存。
+
+执行时在断网容器使用 JDK 21 离线构建，跳过 Maven 单元测试，单元测试可另选 Maven 运行。每个视口启动独立 JVM，使用 insightops 配置和不同的 H2 内存库，初始化 schema.sql。示例先读到 0 条，成功写入后读到 1 条，超限写入触发 HTTP 409 后再次读到 1 条。检查的是本机交易逻辑，其他数据库的 SQL 兼容性需要单独验证。
+
 ### 大工程和批量任务
 
 在本机测试或本机 Agent 选择仓库，点击「工程分析」查看已提交目录和工程清单。输入关键词可列出源码路径和行号，仅读取本机 Git 对象。跳过常见生成目录，检索至多 5 万份源码、累计 256 MiB、单文件 512 KiB。结果各显示前 100 项。
@@ -87,6 +95,8 @@ Gradle 项目先运行 `python -m scripts.remote_executor doctor --repair gradle
 打开有通过记录的候选补丁，复核后创建本机分支，再点「生成交付包」填写目标分支。工具会检查父提交、差异范围、补丁回放得到的目录树、候选快照和测试记录，再生成 review.md、review.json、candidate.patch、ci.json 和 draft-pr.json。若存在冲突标记、空白错误、额外修改或记录不一致，会停止交付。局部构建会标注范围。人工仍需判断业务行为、升级兼容性和回退方案。
 
 命令行使用 `python -m scripts.remote_executor review <任务目录> --repo <仓库> --base-branch <目标分支>`。加 `--repository owner/name` 可联网查询该提交的 GitHub Actions。只有额外指定 `--open-draft` 并键入 DRAFT 才尝试创建或复用草稿 PR，需已有匹配的远端分支和授权的 GITHUB_TOKEN。程序不会推送分支或合并。无 CI 记录时请单独确认。
+
+需要强制核验时，可重复添加 `--require-ci "工作流名称"`。同一候选提交上的指定工作流必须有记录且所有运行均已成功。缺失、截断、尚未结束、跳过或失败都会阻止本次交付。浏览器任务还会核对两张截图的摘要。
 
 ### 客户端更新与稳定性复测
 

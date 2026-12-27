@@ -16,7 +16,7 @@ import requests
 from . import checkpoint
 from .cloud import canonical
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 PUBLIC = "309311a82ac086cf55e086b6afa25ca9f74f4b1a3bcf6c6d6195b73df673d1c7"
 INSTALLER = "InsightOps-Setup.exe"
 MANIFEST = "desktop-update.json"

@@ -1,5 +1,6 @@
 """Prepare public npm dependencies separately from offline source execution."""
 import json
+import posixpath
 from pathlib import Path
 import re
 import subprocess
@@ -9,15 +10,20 @@ from .cloud import canonical, digest
 
 NODE = "node:24-bookworm-slim"
 BROWSER = "mcr.microsoft.com/playwright:v1.66.1-noble"
+MAVEN = "maven:3.9.11-eclipse-temurin-21"
+SPRING_BUILD = ("mvn -B -ntp -o -Dmaven.repo.local=/offline-repo -f backend/pom.xml "
+                "-DskipTests package || exit 1; ")
 BROWSER_SCRIPT = Path(__file__).with_name("browser.cjs")
-BROWSER_COMMAND = (
-    'if [ -d /opt/io/node_modules ]; then cp -R /opt/io/node_modules . || exit 1; fi; '
+MODULES = (
+    'for modules in /opt/io/node_modules /opt/io/apps/*/node_modules /opt/io/packages/*/node_modules; do '
+    'if [ -d "$modules" ]; then cp -R "$modules" "${modules#/opt/io/}" || exit 1; fi; done; '
+)
+BROWSER_COMMAND = MODULES + (
     'if [ -x node_modules/.bin/vite ]; then '
     'node_modules/.bin/vite build --outDir /tmp/site && node /opt/check/browser.cjs /tmp/site; '
     'else node /opt/check/browser.cjs /tmp/project; fi'
 )
-COMMAND = (
-    'if [ -d /opt/io/node_modules ]; then cp -R /opt/io/node_modules . || exit 1; fi; '
+COMMAND = MODULES + (
     'if [ -x node_modules/.bin/vitest ]; then '
     'node_modules/.bin/vitest run --maxWorkers=2 --reporter=junit --outputFile=tests.xml; '
     'else node --test --test-reporter=junit --test-reporter-destination=tests.xml; fi '
@@ -28,13 +34,91 @@ COMMAND = (
 KEYS = ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies")
 
 
-def clean_manifest(package):
+def clean_manifest(package, local=()):
     for k in KEYS:
         for name, spec in package.get(k, {}).items():
+            if name in local and spec in ("workspace:*", "workspace:^", "workspace:~"):
+                continue
             if (not re.fullmatch(r"(?:@[\w.-]+/)?[\w.-]+", name) or not isinstance(spec, str)
                     or not re.fullmatch(r"[\w\d.~^=<>+*| -]+", spec)):
                 raise ValueError("仅支持公共包名称及版本范围")
     return {k: package[k] for k in KEYS if k in package}
+
+
+def workspace_inputs(files, package, lock):
+    """Rebuild dependency-only workspace manifests. Never copy source or registry config."""
+    berry = lock == "yarn.lock"
+    spaces = package.get("workspaces", [])
+    if not berry:
+        lines = [s.strip() for s in files["pnpm-workspace.yaml"].decode().splitlines() if s.strip()]
+        if not lines or lines[0] != "packages:" or not 2 <= len(lines) <= 3:
+            raise ValueError("pnpm 工作区只能声明 packages 列表")
+        spaces = []
+        for line in lines[1:]:
+            entry = re.fullmatch(r"""-\s+(['"]?)((?:apps|packages)/\*)\1""", line)
+            if not entry:
+                raise ValueError("请使用 apps/* 或 packages/* 工作区，不能指定安装脚本或源")
+            spaces.append(entry[2])
+    if (not isinstance(spaces, list) or len(spaces) > 2 or
+            any(s not in ("packages/*", "apps/*") for s in spaces)):
+        raise ValueError("工作区仅支持 apps/* 和 packages/*")
+    members = {".": package}
+    for name, raw in files.items():
+        if (re.fullmatch(r"(?:packages|apps)/[\w-]+/package\.json", name) and
+                name.split("/")[0]+"/*" in spaces):
+            members[name[:-13]] = json.loads(raw)
+    if len(members) > 33 or (spaces and len(members) == 1):
+        raise ValueError("工作区需要 1 至 32 个子包")
+    if not all(isinstance(m, dict) and isinstance(m.get("name"), str) for m in members.values()):
+        raise ValueError("工作区需要明确包名")
+    names = {m["name"]: p for p, m in members.items()}
+    if len(names) != len(members) or any(not re.fullmatch(r"(?:@[\w-]+/)?[\w-][\w.-]*", n) for n in names):
+        raise ValueError("工作区需要唯一的有效包名")
+    manifests = {}
+    for path, member in members.items():
+        version = member.get("version", "0.0.0")
+        if not isinstance(version, str) or not re.fullmatch(r"[\w.+-]{1,100}", version):
+            raise ValueError("工作区版本无效")
+        data = clean_manifest(member, names)
+        data.update(name=member["name"], version=version, private=True)
+        manifests["package.json" if path == "." else path + "/package.json"] = data
+    raw = files[lock]
+    if len(raw) > 4 * 1024**2:
+        raise ValueError("锁文件超过 4 MiB")
+    text = raw.decode().replace("\r\n", "\n")
+    if berry:
+        if spaces:
+            manifests["package.json"]["workspaces"] = spaces
+        if not re.search(r"(?m)^__metadata:\n  version: 8$", text):
+            raise ValueError("仅支持 Yarn 4 v8 锁文件")
+        entries = re.findall(r'(?m)^  resolution: "([^"]+)"$', text)
+        local = {name+"@workspace:"+path for name, path in names.items()}
+        public = [e for e in entries if e not in local]
+        if (not local.issubset(entries) or len(entries) != text.count("resolution:") or
+                any(not re.fullmatch(r"(?:@[\w.-]+/)?[\w.-]+@npm:[\w.+-]+", e) for e in public)
+                or len(public) != len(re.findall(r"(?m)^  checksum: [a-z0-9]+/[a-f0-9]{128}$", text))):
+            raise ValueError("Yarn 仅支持已声明工作区和带校验值的 npm 包")
+        checked = text.replace("workspace:", "")
+    else:
+        manifests["pnpm-workspace.yaml"] = "packages:\n" + "".join(f"  - '{s}'\n" for s in spaces)
+        _, _, importers = text.partition("importers:\n")
+        entries = re.split(r"(?m)^  ([\w./-]+):(?: \{\})?$", importers.split("\n\npackages:")[0])
+        if set(entries[1::2]) != members.keys() or len(entries[1::2]) != len(members):
+            raise ValueError("pnpm 工作区与锁文件不一致")
+        checked = text
+        for path, body in zip(entries[1::2], entries[2::2]):
+            for match in re.finditer(r"(?m)^      '?([\w@./-]+)'?:\n        specifier: (workspace:[*~^])"
+                                     r"\n        version: link:([\w./-]+)$", body):
+                name, spec, link = match.groups()
+                if (name not in names or link != posixpath.relpath(names[name], path)
+                        or not any(members[path].get(k, {}).get(name) == spec for k in KEYS)):
+                    raise ValueError("pnpm 链接未指向声明的工作区包")
+                checked = checked.replace(match[0], "", 1)
+        alternative(lock, checked.encode(), {})
+    if re.search(r"(?i)://|\b(?:file|link|github|git|workspace|patch|portal|exec):|git@|\\|\$\{|\.\./", checked):
+        raise ValueError("工作区锁文件包含未授权来源")
+    manifests[lock] = text
+    return "insightops-npm:" + digest(canonical(manifests))[:32], manifests
 
 
 def alternative(lock, data, clean):
@@ -67,6 +151,12 @@ def inputs(files):
     locks = [name for name in ("package-lock.json", "pnpm-lock.yaml", "yarn.lock") if name in files]
     if len(locks) > 1:
         raise ValueError("仅允许一种包管理器锁文件")
+    if "pnpm-workspace.yaml" in files:
+        if locks != ["pnpm-lock.yaml"]:
+            raise ValueError("pnpm 工作区缺少匹配的锁文件")
+        return workspace_inputs(files, package, locks[0])
+    if locks == ["yarn.lock"] and b"__metadata:" in files["yarn.lock"]:
+        return workspace_inputs(files, package, locks[0])
     if not spaces and not any(package.get(k) for k in keys):
         return NODE, {}
     clean = clean_manifest(package)
@@ -114,6 +204,11 @@ def inputs(files):
                  **{k + "/package.json": v for k, v in children.items()}}
 
 
+def spring_backend(files):
+    raw = files.get("insightops.browser.json")
+    return bool(raw and json.loads(raw).get("backend") == "spring")
+
+
 def browser_inputs(files):
     if "index.html" not in files:
         raise ValueError("浏览器验收需要根目录 index.html")
@@ -126,9 +221,10 @@ def browser_inputs(files):
             raise ValueError("浏览器计划仅支持 path、steps、backend、requests")
         if "backend" in plan or "requests" in plan:
             rules = plan.get("requests")
-            if (plan.get("backend") != "node" or "server.cjs" not in files
+            entry = {"node": "server.cjs", "spring": "backend/pom.xml"}.get(str(plan.get("backend")))
+            if (entry not in files
                     or not isinstance(rules, list) or not 1 <= len(rules) <= 16):
-                raise ValueError("联合验收需要 node、根目录 server.cjs 和 1 至 16 条请求断言")
+                raise ValueError("联合验收需要 node + server.cjs 或 spring + backend/pom.xml，以及 1 至 16 条请求断言")
             for rule in rules:
                 if (not isinstance(rule, dict) or set(rule) != {"method", "path", "status"}
                         or rule["method"] not in ("GET", "POST", "PUT", "PATCH", "DELETE")
@@ -151,7 +247,8 @@ def browser_inputs(files):
         if not any(s["action"] in ("visible", "text") for s in steps):
             raise ValueError("至少需要一个可见性或文本断言")
     tag, manifests = inputs(files) if "package.json" in files else (NODE, {})
-    version = digest(BROWSER.encode() + BROWSER_SCRIPT.read_bytes() + tag.encode())
+    runtime = (MAVEN + SPRING_BUILD) if spring_backend(files) else ""
+    version = digest(BROWSER.encode() + BROWSER_SCRIPT.read_bytes() + tag.encode() + runtime.encode())
     return "insightops-browser:" + version[:32], manifests
 
 
@@ -166,6 +263,11 @@ def prepare(files, docker, browser=False):
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes((data if isinstance(data, str) else json.dumps(data)).encode())
         recipe = f"FROM {BROWSER if browser else NODE}\n"
+        if browser and spring_backend(files):
+            recipe = (f"FROM {MAVEN} AS jdk\n" + recipe +
+                      "COPY --from=jdk /opt/java/openjdk /opt/java/openjdk\n"
+                      "COPY --from=jdk /usr/share/maven /usr/share/maven\n"
+                      "ENV JAVA_HOME=/opt/java/openjdk PATH=/opt/java/openjdk/bin:/usr/share/maven/bin:$PATH\n")
         if browser:
             (Path(tmp) / "browser.cjs").write_bytes(BROWSER_SCRIPT.read_bytes())
             recipe += ("WORKDIR /opt/check\n"
@@ -176,6 +278,11 @@ def prepare(files, docker, browser=False):
             if "pnpm-lock.yaml" in manifests:
                 recipe += ("RUN npm install -g pnpm@10.34.10 --ignore-scripts --no-fund --no-audit"
                            " && pnpm install --frozen-lockfile --ignore-scripts --registry=https://registry.npmjs.org\n")
+            elif "__metadata:" in manifests.get("yarn.lock", ""):
+                recipe += ("RUN npm install -g --force @yarnpkg/cli-dist@4.9.2 --ignore-scripts --no-fund --no-audit"
+                           " && YARN_ENABLE_SCRIPTS=false YARN_NODE_LINKER=node-modules"
+                           " YARN_NPM_REGISTRY_SERVER=https://registry.npmjs.org YARN_ENABLE_TELEMETRY=0"
+                           " yarn install --immutable --mode=skip-build\n")
             elif "yarn.lock" in manifests:
                 recipe += ("RUN npm install -g --force yarn@1.22.22 --ignore-scripts --no-fund --no-audit"
                            " && yarn install --frozen-lockfile --ignore-scripts --non-interactive\n")

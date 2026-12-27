@@ -68,17 +68,30 @@ def browser_inputs(files):
         if len(raw) > 16000:
             raise ValueError("浏览器步骤超过 16 KB")
         plan = json.loads(raw)
-        if not isinstance(plan, dict) or set(plan) - {"steps", "path"}:
-            raise ValueError("浏览器计划仅支持 path、steps")
+        if not isinstance(plan, dict) or set(plan) - {"steps", "path", "backend", "requests"}:
+            raise ValueError("浏览器计划仅支持 path、steps、backend、requests")
+        if "backend" in plan or "requests" in plan:
+            rules = plan.get("requests")
+            if (plan.get("backend") != "node" or "server.cjs" not in files
+                    or not isinstance(rules, list) or not 1 <= len(rules) <= 16):
+                raise ValueError("联合验收需要 node、根目录 server.cjs 和 1 至 16 条请求断言")
+            for rule in rules:
+                if (not isinstance(rule, dict) or set(rule) != {"method", "path", "status"}
+                        or rule["method"] not in ("GET", "POST", "PUT", "PATCH", "DELETE")
+                        or not isinstance(rule["path"], str)
+                        or not re.fullmatch(r"/api/[\w/-]{1,160}", rule["path"])
+                        or type(rule["status"]) is not int or not 200 <= rule["status"] <= 599):
+                    raise ValueError("不支持的接口断言")
         steps = plan.get("steps")
         if (not isinstance(steps, list) or not 1 <= len(steps) <= 24 or
                 not re.fullmatch(r"/(?!/)[a-zA-Z0-9_./#?=&%-]*", str(plan.get("path", "/")))):
             raise ValueError("需要 1 到 24 个本地页面步骤")
         for step in steps:
             if (not isinstance(step, dict) or set(step) - {"action", "selector", "value"}
-                    or step.get("action") not in ("click", "fill", "select", "press", "check", "visible", "text")
+                    or step.get("action") not in ("click", "fill", "select", "press", "check", "visible",
+                                                 "hidden", "uncheck", "text", "value", "enabled")
                     or not isinstance(step.get("selector"), str) or not 1 <= len(step["selector"]) <= 240
-                    or (step["action"] in ("fill", "select", "press", "text")
+                    or (step["action"] in ("fill", "select", "press", "text", "value")
                         and not isinstance(step.get("value"), str))):
                 raise ValueError("无效的浏览器步骤")
         if not any(s["action"] in ("visible", "text") for s in steps):

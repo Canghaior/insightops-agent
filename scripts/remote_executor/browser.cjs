@@ -1,5 +1,7 @@
 // Runs in an offline, disposable container. No endpoint or script comes from the task.
 const { chromium } = require("playwright-core")
+const { spawn } = require("node:child_process")
+const { setTimeout: delay } = require("node:timers/promises")
 const { readFileSync, writeFileSync, realpathSync, existsSync } = require("node:fs")
 const { resolve, extname, sep } = require("node:path")
 const origin = 'http://127.0.0.1:7788'
@@ -15,14 +17,24 @@ async function run() {
   const tests = []
   try {
     for (const [name, width, height] of [['desktop', 1280, 800], ['mobile', 390, 844]]) {
+      let child
+      const api = []
       const page = await browser.newPage({ viewport: { width, height }, serviceWorkers: 'block', acceptDownloads: false })
       page.setDefaultTimeout(3500)
       const errors = []
       page.on('pageerror', () => errors.push('pageerror'))
+      page.on('response', r => {
+        const url = new URL(r.url())
+        if (url.origin === origin && url.pathname.startsWith('/api/')) {
+          api.push([r.request().method(), url.pathname, r.status()])
+        }
+      })
       await page.route('**/*', async route => {
         try {
           const url = new URL(route.request().url())
-          if (url.origin !== origin || route.request().method() !== 'GET') return route.abort()
+          if (url.origin !== origin) return route.abort()
+          if (plan.backend && url.pathname.startsWith('/api/')) return route.continue()
+          if (route.request().method() !== 'GET') return route.abort()
           let path = decodeURIComponent(url.pathname)
           if (path === '/') path = '/index.html'
           const file = realpathSync(resolve(root, '.' + path))
@@ -35,6 +47,21 @@ async function run() {
       let failure = ''
       let step = 0
       try {
+        if (plan.backend === 'node') {
+          child = spawn(process.execPath, ['/tmp/project/server.cjs'], {
+            env: { ...process.env, HOST: '127.0.0.1', PORT: '7788' }, stdio: 'ignore'
+          })
+          let ready = false
+          for (let poll = 0; poll < 50 && child.exitCode === null; poll++) {
+            try {
+              const response = await fetch(origin + '/health', { signal: AbortSignal.timeout(300), redirect: 'error' })
+              await response.body?.cancel()
+              if (response.ok) { ready = true; break }
+            } catch {}
+            await delay(100)
+          }
+          if (!ready) throw new Error('Backend unavailable')
+        }
         await page.goto(origin + (plan.path || '/'), { waitUntil: 'load', timeout: 12000 })
         for (const { action, selector, value } of plan.steps) {
           step++
@@ -43,6 +70,14 @@ async function run() {
           else if (action === 'fill') await target.fill(value)
           else if (action === 'select') await target.selectOption(value)
           else if (action === 'check') await target.check()
+          else if (action === 'uncheck') await target.uncheck()
+          else if (action === 'hidden') await target.waitFor({ state: 'hidden' })
+          else if (action === 'value' || action === 'enabled') {
+            await page.waitForFunction(({ css, wanted, kind }) => {
+              const el = document.querySelector(css)
+              return el && (kind === 'value' ? el.value === wanted : !el.matches(':disabled'))
+            }, { css: selector, wanted: value, kind: action })
+          }
           else if (action === 'press') await target.press(value)
           else if (action === 'visible') await target.waitFor({ state: 'visible' })
           else if (action === 'text') {
@@ -51,6 +86,14 @@ async function run() {
               { css: selector, text: value })
           } else throw new Error('Unknown action')
         }
+        let cursor = 0
+        for (const rule of plan.requests || []) {
+          step++
+          const index = api.findIndex(([method, path, status], i) =>
+            i >= cursor && method === rule.method && path === rule.path && status === rule.status)
+          if (index < 0) throw new Error('API expectation failed')
+          cursor = index + 1
+        }
         if (new URL(page.url()).origin !== origin || errors.length) throw new Error('Page error')
       } catch (e) {
         failure = '<failure message="browser step ' + step + ' failed"/>'
@@ -58,6 +101,12 @@ async function run() {
       }
       await page.screenshot({ path: '/tmp/' + name + '.png', animations: 'disabled' })
       await page.close()
+      if (child && child.exitCode === null) {
+        const stopped = new Promise(resolve => child.once('exit', resolve))
+        child.kill('SIGKILL')
+        await Promise.race([stopped, delay(1500)])
+      }
+      console.log('Browser evidence', name, 'steps', step, 'API responses', api.length)
       tests.push('<testcase classname="browser" name="' + name + '">' + failure + '</testcase>')
       if (failure) process.exitCode = 1
     }

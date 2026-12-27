@@ -11,6 +11,17 @@ import json
 
 
 class BrowserTest(unittest.TestCase):
+    def test_backend_requires_explicit_local_contract(self):
+        rule = dict(path="/api/orders", method="POST", status=201)
+        def validate(api, **extra):
+            script = dict(backend="node", requests=[api], steps=[dict(action="visible", selector="#done")], **extra)
+            return frontend.browser_inputs({"index.html": b"", "server.cjs": b"",
+                                            "insightops.browser.json": json.dumps(script).encode()})
+        self.assertTrue(validate(rule))
+        for invalid in [dict(rule, path="//host/api"), dict(rule, method="TRACE"), dict(rule, path="/api/../secret")]:
+            self.assertRaises(ValueError, validate, invalid)
+        self.assertRaises(ValueError, validate, rule, command="custom")
+
     def test_local_only(self):
         steps = [{"action": "text", "selector": "#total", "value": "60"}]
 

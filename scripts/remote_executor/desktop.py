@@ -259,12 +259,14 @@ class Desktop:
             ttk.Label(row, text=title, width=14).pack(side="left")
         return row
 
-    def entry(self, title, value="", secret=False, browse=False):
+    def entry(self, title, value="", secret=False, browse=False, action=None):
         row = self.line(title)
         var = tk.StringVar(value=value)
         ttk.Entry(row, textvariable=var, show="*" if secret else "").pack(side="left", fill="x", expand=True)
         if browse:
             self.button(row, "浏览", lambda: var.set(filedialog.askdirectory() or var.get()))
+        if action:
+            self.button(row, *action)
         return var
 
     def heading(self, title):
@@ -312,6 +314,24 @@ class Desktop:
         query = simpledialog.askstring("工程分析", "输入符号、路径或关键词，留空只查看目录与工程清单")
         if query is not None:
             self.work(lambda: workspace.describe(workspace.analyze(repo, query)), self.show, "正在本机检索提交…")
+
+    def dependencies(self):
+        from . import impact
+        if not self.repo.get().strip():
+            self.status.set("请先选择仓库")
+            return
+        repo, targets = Path(self.repo.get()).resolve(), fields(self.edit.get())
+        query = "" if targets else simpledialog.askstring("依赖与测试", "按关键词查找起点，或返回填写可改文件")
+        if query is None:
+            return
+        def review(result):
+            self.show(impact.display(result))
+            if result["context"] and messagebox.askyesno("关联路径", "将建议只读路径填入表单？执行前请核对，尚未向模型发送。"):
+                self.context.set(";".join(dict.fromkeys(fields(self.context.get()) + result["context"])))
+            if result["suggestedScope"] and not self.paths.get() and messagebox.askyesno(
+                    "局部构建", "填入建议构建范围？动态引用和资源可能遗漏，选否仍构建全仓。"):
+                self.paths.set(";".join(result["suggestedScope"]))
+        self.work(lambda: impact.trace(repo, targets, query), review, "正在本机分析静态依赖…")
 
     def batch_dialog(self):
         name = filedialog.askopenfilename(title="选择本机任务单", filetypes=[("任务单", "*.json")])
@@ -476,7 +496,7 @@ class Desktop:
         self.repo = self.entry("Git 仓库", browse=True)
         self.tools()
         self.cache = self.entry("Maven 缓存", str(Path.home() / ".m2/repository"), browse=True)
-        self.edit = self.entry("可改文件")
+        self.edit = self.entry("可改文件", action=("依赖与测试", self.dependencies) if self.cloud is None else None)
         self.create = self.entry("新建文件")
         self.context = self.entry("只读文件")
         options = self.line("最多试改次数")

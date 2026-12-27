@@ -8,7 +8,7 @@ MARKERS = {"pom.xml", "package.json", "pyproject.toml", "requirements.txt", "CMa
 SKIP = {"target", "dist", "node_modules", "vendor", "build", ".venv", "__pycache__"}
 
 
-def analyze(repo, query=""):
+def analyze(repo, query="", visit=None):
     if len(query) > 160:
         raise ValueError("检索词过长")
     rev = build.head(repo)
@@ -23,7 +23,12 @@ def analyze(repo, query=""):
         for path, raw in blobs.items():
             if b"\0" in raw:
                 continue
-            lines = raw.decode("utf-8", "replace").casefold().splitlines()
+            source = raw.decode("utf-8", "replace")
+            if visit is not None:
+                visit(path, source)
+            if not query:
+                continue
+            lines = source.casefold().splitlines()
             matches = [n for n, line in enumerate(lines, 1) if query in line]
             if matches or query in path.casefold():
                 hits.append(dict(file=path, lines=matches[:6], count=len(matches)))
@@ -45,7 +50,7 @@ def analyze(repo, query=""):
         counts[parts[0] if len(parts) > 1 else "."] += 1
         if parts[-1] in MARKERS:
             markers.append(path)
-        if not query or not proposal.SOURCE.fullmatch(path):
+        if (not query and visit is None) or not proposal.SOURCE.fullmatch(path):
             continue
         n = int(length)
         if n > 512 * 1024 or size + n > 256 * 1024**2 or scanned >= 50000:
@@ -57,6 +62,8 @@ def analyze(repo, query=""):
         if len(batch) >= 64:
             flush()
     flush()
+    if build.head(repo) != rev:
+        raise ValueError("检索时仓库提交发生变化，请重新分析")
     hits.sort(key=lambda h: (query not in h["file"].casefold(), -h["count"], h["file"]))
     return dict(revision=rev, files=total, modules=dict(counts.most_common(100)), manifests=markers[:100],
                 scanned=scanned, omitted=omitted, matches=len(hits), hits=hits[:100])

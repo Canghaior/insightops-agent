@@ -163,6 +163,11 @@ def main():
     analyze = commands.add_parser("analyze", help="按已提交版本检索文件及行号")
     analyze.add_argument("--repo", required=True, type=Path)
     analyze.add_argument("--query", default="")
+    impact_cmd = commands.add_parser("impact", help="静态分析依赖、调用方和关联测试")
+    impact_cmd.add_argument("--repo", required=True, type=Path)
+    impact_cmd.add_argument("--target", action="append", default=[])
+    impact_cmd.add_argument("--query", default="")
+    impact_cmd.add_argument("--depth", type=int, default=4)
     queue = commands.add_parser("batch", help="确认并执行或续跑本机任务单")
     queue.add_argument("file", type=Path)
     queue.add_argument("--out", type=Path, default=Path.home() / ".insightops" / "local-runs")
@@ -182,6 +187,10 @@ def main():
     doctor = commands.add_parser("doctor", help="检测本机环境，按需下载缺失镜像")
     doctor.add_argument("--repair", nargs="+", choices=("pytest", "maven", "maven8", "frontend"))
     args = p.parse_args()
+    if args.action == "impact":
+        from . import impact
+        print(display(impact.display(impact.trace(args.repo, args.target, args.query, args.depth))))
+        return
     if args.action == "analyze":
         print(display(workspace.describe(workspace.analyze(args.repo, args.query))))
         return

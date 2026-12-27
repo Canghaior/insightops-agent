@@ -69,6 +69,9 @@ public class DurableChatRunExecutionService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.jundaodsj.insightops.server.workflow.AgentWorkflowFixedGraphService workflowGraphs;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AgentCheckpointService checkpoints;
+
     public DurableChatRunExecutionService(
             DurableChatRunStore store,
             AgentLoopService agentLoop,
@@ -255,6 +258,8 @@ public class DurableChatRunExecutionService {
         String notice = switch (reason) {
             case "MAX_MODEL_TOKENS", "MAX_ESTIMATED_COST" -> "已达到本次分析预算，停止模型请求。";
             case "REPOSITORY_NO_SOURCE_EVIDENCE" -> "未取得可引用的源码行。请检查导入版本和文件清单。";
+            case "TIMED_OUT" -> "任务超时。以下进度截至最后一个已保存的检查点。";
+            case "PLANNING_INTERRUPTED" -> "分析中断。以下进度截至最后一个已保存的检查点。";
             default -> "生成回答时模型请求中断，以下记录可用于继续核对。";
         };
         var text = new StringBuilder("\n\n### 部分进度 · 未形成完整报告\n\n").append(notice);
@@ -290,10 +295,37 @@ public class DurableChatRunExecutionService {
         }
     }
 
+    // Both the attempt timer and a different queue worker can win the timeout race.
+    // Read the last committed checkpoint, never consume it or echo raw observations.
+    private String savedProgress(DurableChatRunStore.WorkLease lease, String reason) {
+        if (checkpoints == null) return "";
+        try {
+            var actor = new ActorContext(lease.ownerUserId(), lease.workspaceId());
+            var boundary = store.boundary(actor, lease.runId(), null);
+            if (boundary.isEmpty() || ResearchScope.resolve(lease.userPrompt(),
+                    boundary.get().requested(), boundary.get().effective()).providedOnly()) return "";
+            var state = checkpoints.restoreForTakeover(null, lease.runId(), lease.workspaceId(), lease.ownerUserId());
+            String prefix = "/api/v1/runs/" + lease.runId() + "/repository-evidence/";
+            var sources = state.resumeState().citations().stream()
+                    .filter(c -> "REPOSITORY_SOURCE".equals(c.sourceType()) && c.url() != null && c.url().startsWith(prefix))
+                    .toList();
+            if (sources.isEmpty()) return "";
+            guardrail.verifyCitationSources(sources);
+            return repositoryProgress(new AgentLoopService.LoopResult("", List.of(), sources,
+                    ModelUsage.unknown(), 0, true, null, state.budget()), reason);
+        } catch (AgentCheckpointService.CheckpointException unavailable) {
+            return "";
+        } catch (RuntimeException unavailable) {
+            LOGGER.warn("Cannot read progress for run {}", lease.runId(), unavailable);
+            return "";
+        }
+    }
+
     void timeout(DurableChatRunStore.WorkLease lease) {
+        String progress = savedProgress(lease, "TIMED_OUT");
         Instant now = Instant.now();
         if (terminalService.fail(
-                lease, "", "TIMED_OUT",
+                lease, progress, "TIMED_OUT",
                 json(simple("error", lease, null, "TIMED_OUT")), now)) {
             releaseCostSafely(lease.runId(), "TIMED_OUT");
             LOGGER.warn("Durable chat run {} exceeded total timeout and was fenced",
@@ -486,8 +518,10 @@ public class DurableChatRunExecutionService {
             metrics.leaseLost();
             return;
         }
+        String reason = "TIMED_OUT".equals(failureCode) ? "TIMED_OUT" : "PLANNING_INTERRUPTED";
+        String progress = savedProgress(lease, reason);
         if (terminalService.fail(
-                lease, answer.toString(), failureCode,
+                lease, answer.toString() + progress, failureCode,
                 json(simple("error", lease, null, failureCode)), Instant.now())) {
             releaseCostSafely(lease.runId(), failureCode);
         }

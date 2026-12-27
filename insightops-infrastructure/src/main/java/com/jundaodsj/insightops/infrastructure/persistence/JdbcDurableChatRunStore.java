@@ -383,6 +383,10 @@ public class JdbcDurableChatRunStore implements DurableChatRunStore {
                 .param("finishedAt", Timestamp.from(finishedAt)).param("runId", runId)
                 .param("leaseToken", leaseToken).update();
         if (updated != 1) return false;
+        if ("FAILED".equals(status) && "TIMED_OUT".equals(failureCode)) {
+            // The attempt timer can win without the queue sweeper ever claiming the run.
+            fenceTimedOutArtifacts(runId, finishedAt);
+        }
         insertEvent(runId, nextEventSequence(runId), terminalEventType,
                 terminalEventJson, finishedAt);
         return true;
@@ -418,6 +422,10 @@ public class JdbcDurableChatRunStore implements DurableChatRunStore {
 
     private void fenceTimedOutArtifacts(UUID runId, Instant now) {
         Timestamp timestamp = Timestamp.from(now);
+        jdbc.sql("""
+                        update agent_run_budget set status = 'CLOSED', updated_at = :now
+                        where run_id = :runId and status = 'ACTIVE'
+                        """).param("runId", runId).param("now", timestamp).update();
         jdbc.sql("""
                         update agent_plan set status = 'SUPERSEDED', finished_at = :now
                         where run_id = :runId and status in ('ACTIVE', 'PAUSE_REQUESTED')

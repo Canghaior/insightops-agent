@@ -53,6 +53,12 @@ public class OfficialDocumentHttpGateway implements OfficialDocumentGateway {
     private final SyndicationFeedParser feedParser;
     private final UploadedDocumentCollector uploadCollector;
     private final String githubToken;
+    private final HostResolver resolver;
+
+    @FunctionalInterface
+    interface HostResolver {
+        InetAddress[] resolve(String host) throws UnknownHostException;
+    }
 
     @Autowired
     public OfficialDocumentHttpGateway(KnowledgeDocumentChunker chunker, ObjectMapper json,
@@ -73,6 +79,12 @@ public class OfficialDocumentHttpGateway implements OfficialDocumentGateway {
 
     OfficialDocumentHttpGateway(HttpClient http, KnowledgeDocumentChunker chunker, ObjectMapper json,
                                 UploadedDocumentCollector uploadCollector, String githubToken) {
+        this(http, chunker, json, uploadCollector, githubToken, InetAddress::getAllByName);
+    }
+
+    OfficialDocumentHttpGateway(HttpClient http, KnowledgeDocumentChunker chunker, ObjectMapper json,
+                                UploadedDocumentCollector uploadCollector, String githubToken, HostResolver resolver) {
+        this.resolver = resolver;
         this.http = http;
         this.chunker = chunker;
         this.json = json;
@@ -443,10 +455,10 @@ public class OfficialDocumentHttpGateway implements OfficialDocumentGateway {
         }
     }
 
-    private static void validateResolved(URI uri, KnowledgeStore.SourceTask source, boolean discoveryResource) {
+    private void validateResolved(URI uri, KnowledgeStore.SourceTask source, boolean discoveryResource) {
         validate(uri.toString(), source, discoveryResource);
         try {
-            for (InetAddress address : InetAddress.getAllByName(uri.getHost())) {
+            for (InetAddress address : resolver.resolve(uri.getHost())) {
                 if (address.isAnyLocalAddress() || address.isLoopbackAddress() || address.isLinkLocalAddress()
                         || address.isSiteLocalAddress() || address.isMulticastAddress()) {
                     throw validation("Official documentation host resolved to a non-public address");

@@ -8,6 +8,7 @@ import { getTasks, readinessLabels, type SavedTaskResult, type TaskHistory, type
 import { taskSections } from '@/utils/taskFields'
 import EngineeringBaselineFacts from './EngineeringBaselineFacts.vue'
 import LocalExecutionPanel from './LocalExecutionPanel.vue'
+import DesktopExecutors from './DesktopExecutors.vue'
 import ReportTaskEditor from './ReportTaskEditor.vue'
 import ReportTaskResultEditor from './ReportTaskResultEditor.vue'
 import VerificationHandoffButton from './VerificationHandoffButton.vue'
@@ -162,6 +163,7 @@ function buildName(id: string) {
           <button v-if="!draft" type="button" class="secondary-button" @click="editResult(selected)">登记执行结果</button>
           <button v-if="!draft && latestTask(selected)?.id === selected.id" type="button" class="text-button" @click="editTask(selected)">补充或更正任务</button>
         </div>
+        <DesktopExecutors v-if="!draft" :key="'desktop-' + selected.id" :version="selected.id" @refresh="refreshEvidence" />
         <LocalExecutionPanel
           v-if="!draft" :key="selected.id"
           :report-id="reportId" :task-version-id="selected.id" :frozen-task="selected.fields" @completed="refreshEvidence"

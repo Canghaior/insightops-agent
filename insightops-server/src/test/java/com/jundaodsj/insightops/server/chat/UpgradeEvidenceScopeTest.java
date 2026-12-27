@@ -5,6 +5,59 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class UpgradeEvidenceScopeTest {
+    @Test void distinguishesNamedRetestInstructionsAndLimitsOfPriorEvidence() {
+        var scope = UpgradeEvidenceScope.parse("""
+                仅依据以下材料评估从 9.3 升级至 9.4。
+                [D7] 9.4 本轮业务测试中对账失败，退款失败，发货通过。
+                [D8] 旧版回归全部通过。
+                """);
+        String advice = """
+                [D7] 先复现对账失败，定位原因并修复。
+                [D7] 复测原对账失败项，并对关联对账流程做回归测试。
+                [D7] 先复现退款失败，定位原因并修复。
+                [D7] 复测原退款失败项，并对关联退款流程做回归测试。
+                """;
+        assertThat(scope.followUp(advice)).isEmpty();
+        assertThat(scope.followUp(advice.replace("原退款失败项", "原发货失败项"))).contains("待执行");
+        assertThat(scope.review("[D8] 旧版回归全部通过，未说明具体版本，不证明 9.4 业务测试通过。")).isEmpty();
+        assertThat(scope.review("[D8] 修复后重新执行旧版回归，确认全部通过。")).isEmpty();
+        assertThat(scope.review("[D7] 已修复后重新执行业务测试，确认全部通过。")).isNotEmpty();
+        assertThat(scope.review("[D7] 业务测试全部通过，不证明后续版本兼容。")).isNotEmpty();
+    }
+
+    @Test void namedOriginalFailuresRemainSeparateFromPriorVersionAndResearchActions() {
+        var scope = UpgradeEvidenceScope.parse("""
+                仅依据以下材料评估从 9.3 升级至 9.4。
+                [D7] 9.4 本轮业务测试中退货失败，入库失败，出库通过。
+                [D8] 旧版回归全部通过。
+                """);
+        String steps = """
+                [D7] 建议复现失败，定位根因并修复。
+                [D7] 修复后复测退货原失败项，观察是否恢复为通过。
+                [D7] 修复后复测入库原失败项，观察是否恢复为通过。
+                [D7] 对出库通过项及退货、入库关联流程做回归测试。
+                """;
+        assertThat(scope.followUp(steps)).isEmpty();
+        assertThat(scope.followUp(steps.replace("入库原失败项", "退款原失败项"))).contains("复测");
+        assertThat(scope.review("[D8] 旧版回归全部通过。")).isEmpty();
+        assertThat(scope.review("[D8] 旧版回归全部通过。未说明是否覆盖 9.4 的退货。")).isEmpty();
+        assertThat(scope.review("[D8] 旧版回归失败。")).isNotEmpty();
+        assertThat(scope.review("业务验证状态：部分失败\n[D7] 退货失败、入库失败、出库通过；[D8] 旧版回归全部通过。")).isEmpty();
+        assertThat(scope.review("业务验证状态：全部通过\n[D7] 退货失败、入库失败、出库通过。")).isNotEmpty();
+        assertThat(scope.review("[D8] 修复后重跑旧版回归，确认仍全部通过。")).isEmpty();
+        assertThat(scope.review("[D7] 已修复后重跑业务测试，确认仍全部通过。")).isNotEmpty();
+        assertThat(scope.review("""
+                [D8] 旧版回归全部通过；未说明版本，不能据此证明 9.4 已通过回归。
+                [D7] 修复后复测退货与入库原失败项，确认结果转为通过。
+                [D8] 在 9.4 上重新执行旧版回归用例，确认 9.4 是否仍全部通过。
+                """)).isEmpty();
+        assertThat(scope.review("[D7] 9.4 业务测试全部通过，不能据此证明 9.5 兼容。")).isNotEmpty();
+        assertThat(scope.review("[D7] 9.4 业务测试全部通过，建议复测入库，确认是否通过。")).isNotEmpty();
+        assertThat(scope.review("[D8] 9.4 业务测试全部通过。")).contains("缺少同句编号支持");
+        assertThat(scope.review("未执行业务测试\n本次研究仅分析材料，未执行任何业务测试或回归测试。"))
+                .contains("指本次研究").doesNotContain("缺少同句编号支持");
+    }
+
     @Test
     void missingHistoryAndExplicitExclusionCannotProveNonExecutionOrAbsence() {
         var scope = UpgradeEvidenceScope.parse("仅按材料评估升级，业务测试情况？\n[A4] 搜索修复未回移。\n[B5] 工单关闭");

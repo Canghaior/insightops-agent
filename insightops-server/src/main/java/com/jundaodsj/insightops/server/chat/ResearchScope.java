@@ -25,7 +25,17 @@ public final class ResearchScope {
             "材料|资料|证据|素材|数据|来源|文档|附件|原文|本文|文本|上下文|消息|输入|提供|随附|摘要|段落|片段|截图|题干|本题|题中|清单|引文|本条|这段|原话|范围|贴出|粘贴|粘帖|"
             + "所给|给定|所附|所列|给的|给出|给你|以下|上述|如下|下列|这些|以上|上面|下面|内容|信息|记录|文件|"
             + "supplied|provided|given|attached|following|document|input|context|material|source");
-    private static final Pattern BAN = Pattern.compile(
+    // Permission can precede the action or qualify it as a predicate. Pending approval
+    // grants no access. Share this grammar between both word orders.
+    private static final String PERMISSION = "(?:授权|批准|许可|允许|同意|准许|审批|批复|权限)";
+    private static final String UNAPPROVED = "(?:"
+            + "(?:不|未|没有|没)(?:被|经|得到|取得|获得|获|拿到|予以|予)?(?:明确|正式|任何|事先)?" + PERMISSION
+            + "|(?:审批|审核|申请)(?:尚|暂|还)?(?:未|没有)通过"
+            + "|(?:尚待|等待|有待|需|须|需要|必须|待)(?:先|经|经过|获得|得到|取得|先获得|先取得)?" + PERMISSION
+            + "|(?:未经|未获)(?:批准|许可|授权|批)"
+            + "|(?:not|never)(?:been|yet|yetbeen)?(?:authori[sz]ed|approved|permitted|allowed)"
+            + "|pending(?:approval|authori[sz]ation))";
+    private static final Pattern BAN = Pattern.compile(UNAPPROVED + "|" +
             "禁止|不允许|不许可|不获准|未获准|不授权|未授权|不得|不能|不许|不要|无需|勿|别|严禁|不准|禁用|不应|不可|不必|杜绝|避免|拒绝|切勿|"
             + "不(?=接触|触及|经过|依赖|借助|走访|获取|传输|向外|发起|发送|发出|向外|进行|再|联网|连网|上网|外|调|查|搜|检索|访问|使用|接入|连接|走|用|通过|向)|"
             + "donot|don't|never|without|no(?=web|external|network|internet|brows|online)");
@@ -36,8 +46,9 @@ public final class ResearchScope {
     // Do not attach a later ban on editing or formatting to a permitted lookup.
     private static final Pattern LIFTED = Pattern.compile(
             "(?:不是|并非|没有|并未|从未|不再|未曾|没)(?:被|明令)?(?:禁止|禁用|不允许|不许可|不准|受限|限制)"
-            + "|(?:没有|未设|不受)(?:任何)?限制|不被禁止");
-    private static final Pattern DENIED = Pattern.compile(
+            + "|(?:没有|未设|不受)(?:任何)?限制|不被禁止|(?:无需|不需要|无须|不必)(?:事先|获得)?" + PERMISSION
+            + "|(?:并非|不是)(?:不|未)被允许");
+    private static final Pattern DENIED = Pattern.compile(UNAPPROVED + "|" +
             "(?:禁止|严禁|不允许|不许可|未许可|未获准|未被允许|不准许?|不能|不可用|不可以?|不得|不许|不开放|"
             + "不授权|未授权|未获授权|无权限|不支持|被禁用?|禁用|关闭|受限制?|不行|未开放|不应|不获准|"
             + "须经批准|需要授权|需授权|需审批|不被接受|不合规|不启用|不建议|未批准|未获批|"
@@ -46,7 +57,7 @@ public final class ResearchScope {
             "(?:的|了|呀|吧|啊|哦|哈|呢|啦|噢|哟|才行|为宜|为好|执行|进行|使用|发起|再试|调用|操作|访问|检索|查询|连接|"
             + "启用|进行的|在内|在此|这次|本次|目前|暂时|一律|任何|例外|请求|网络|外部|联网|连网|访问网络){0,12}$");
     private static final Pattern CLAUSE_PREFIX = Pattern.compile(
-            "^(?:本次|这次|这里|目前|暂时|一律|绝对|也|均|都|是|被|请|明确|本轮|严格|千万|不论如何|仍然|依然|已经|暂|尚|的|则|任何|该操作|这项操作){0,10}$");
+            "^(?:本次|这次|这里|目前|暂时|一律|绝对|也|均|都|是|被|请|明确|本轮|严格|千万|不论如何|仍然|依然|已经|暂|尚|仍|还|的|则|任何|该操作|这项操作){0,10}$");
 
     private static final Pattern OTHER_ACTION = Pattern.compile(
             "^(?:再|随意|自行|擅自|直接|做任何|进行)?(?:修改|编辑|删除|写入|更改|改动|改写|上传|覆盖|提交|发布|部署|保存|输出|透露|泄露|编造|捏造|猜测|推断|省略|引用|展示|返回|打印|执行代码|运行脚本)");
@@ -200,8 +211,9 @@ public final class ResearchScope {
         actions.add(label(name) + " " + (count == null ? "工具未成功，未取得可用结果" : "工具成功，可用结果 " + count + " 条"));
     }
 
-    synchronized void recordPlanningStop(int rounds) {
-        actions.add("连续 " + rounds + " 轮重复规划，没有新增工具执行或证据，已停止继续规划。结论仅限已取得的材料");
+    synchronized void recordPlanningStop(int rounds, boolean denied) {
+        actions.add("连续 " + rounds + (denied ? " 轮工具受限或重复" : " 轮重复规划")
+                + "，没有新增证据，已停止继续规划。结论仅限已取得的材料");
     }
 
     public String guidance() {

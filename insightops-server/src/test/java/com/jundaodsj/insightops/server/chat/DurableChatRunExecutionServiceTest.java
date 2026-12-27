@@ -41,6 +41,33 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class DurableChatRunExecutionServiceTest {
+    @Test void queueTimeoutRecoversOnlyOwnedSourceLocationsAndUsage() {
+        var lease = lease("repository");
+        var checkpoints = mock(AgentCheckpointService.class);
+        var terminal = mock(DurableChatRunTerminalService.class);
+        var store = mock(DurableChatRunStore.class);
+        var source = new com.jundaodsj.insightops.conversation.application.ChatCitation(
+                "S1", "Main.java:11–60", "/api/v1/runs/" + lease.runId() + "/repository-evidence/" + UUID.randomUUID() + "/0",
+                "project", "源码行", "REPOSITORY_SOURCE", null);
+        var resume = new AgentCheckpointService.ResumeState(List.of("PRIVATE_CONTENT"), List.of(), List.of(source), List.of());
+        var budget = new com.jundaodsj.insightops.agent.application.AgentOrchestrationStore.BudgetSnapshot(
+                1, 1, 321, java.math.BigDecimal.ONE, "RUNNING", null);
+        when(checkpoints.restoreForTakeover(null, lease.runId(), lease.workspaceId(), lease.ownerUserId()))
+                .thenReturn(new AgentCheckpointService.RecoveryState(UUID.randomUUID(), resume, budget));
+        when(store.boundary(any(), eq(lease.runId()), eq(null))).thenReturn(
+                Optional.of(new DurableChatRunStore.SourceBoundary("repository", "AUTO", "LOCAL")),
+                Optional.of(new DurableChatRunStore.SourceBoundary("repository", "AUTO", "PROVIDED")));
+        var service = new DurableChatRunExecutionService(store, mock(AgentLoopService.class), null, null,
+                new P0ChatGuardrail(), null, terminal, new DurableChatRunProperties(), null, null,
+                new DurableChatRunMetrics(new SimpleMeterRegistry()), new ObjectMapper().findAndRegisterModules(), null, null);
+        ReflectionTestUtils.setField(service, "checkpoints", checkpoints);
+        service.timeout(lease);
+        service.timeout(lease);
+        var captured = ArgumentCaptor.forClass(String.class);
+        verify(terminal, org.mockito.Mockito.times(2)).fail(eq(lease), captured.capture(), eq("TIMED_OUT"), anyString(), any());
+        assertThat(captured.getAllValues().getFirst()).contains("超时", "Main.java:11–60", "321").doesNotContain("PRIVATE_CONTENT");
+        assertThat(captured.getValue()).isEmpty();
+    }
 
     @Test
     void totalTimeoutFailsTheRunAndReleasesTheWorkerSlot() {

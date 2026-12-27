@@ -1,5 +1,13 @@
 package com.jundaodsj.insightops.server;
 
+import com.jundaodsj.insightops.identity.application.AccountWorkspaceStore.AccountRecord;
+import com.jundaodsj.insightops.server.api.DesktopExecutorController;
+import com.jundaodsj.insightops.server.api.DesktopExecutorController.Pulse;
+import com.jundaodsj.insightops.server.api.DesktopExecutorController.Registration;
+import com.jundaodsj.insightops.server.api.DesktopExecutorController.Stage;
+import com.jundaodsj.insightops.server.auth.CurrentAccount;
+import org.springframework.mock.web.MockHttpServletRequest;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jundaodsj.insightops.identity.application.ActorContext;
 import com.jundaodsj.insightops.knowledge.application.KnowledgeUploadStore;
@@ -127,6 +135,43 @@ class EngineeringTaskDatabaseGateTest {
             assertThat(tasks.history(OWNER, f.report()).versions()).containsExactly(first, v2);
             assertThat(reports.find(OWNER, f.report()).markdown()).isEqualTo(MARKDOWN);
         }
+    }
+
+    private MockHttpServletRequest desktopRequest(ActorContext actor, String role) {
+        var request = new MockHttpServletRequest();
+        request.setAttribute(CurrentAccount.ATTRIBUTE, new AccountRecord(actor.userId(), "operator",
+                "name", actor.workspaceId(), "space", "USER", role, "", false));
+        return request;
+    }
+
+    @Test void desktopClaimsExpireAndStayWithinAccountAndWorkspace() throws Exception {
+        var controller = new DesktopExecutorController(jdbc);
+        var f = fixture(false, false);
+        var task = save(f, new TaskCommand(UUID.randomUUID(), null, ready("Desktop", List.of())));
+        var req = desktopRequest(OWNER, "OWNER");
+        status(HttpStatus.FORBIDDEN, () -> controller.devices(desktopRequest(OWNER, "MEMBER")));
+        var first = controller.register(new Registration("first"), req).data();
+        var second = controller.register(new Registration("second"), req).data();
+        var claim = new Pulse(task.id(), Stage.CLAIM);
+        controller.pulse(first, claim, req);
+        status(HttpStatus.CONFLICT, () -> controller.pulse(second, claim, req));
+        for (var actor : List.of(new ActorContext(UUID.randomUUID(), OWNER.workspaceId()),
+                new ActorContext(OWNER.userId(), UUID.randomUUID()))) {
+            var other = desktopRequest(actor, "OWNER");
+            assertThat(controller.devices(other).data()).isEmpty();
+            status(HttpStatus.NOT_FOUND, () -> controller.pulse(first, claim, other));
+            controller.disconnect(first, other);
+        }
+        controller.pulse(first, new Pulse(task.id(), Stage.TEST), req);
+        jdbc.sql("update desktop_execution set lease_until=now()-interval '1 minute' where device_id=?")
+                .param(first).update();
+        controller.pulse(second, claim, req);
+        status(HttpStatus.CONFLICT, () -> controller.pulse(first, new Pulse(task.id(), Stage.TEST), req));
+        controller.disconnect(second, req);
+        status(HttpStatus.NOT_FOUND, () -> controller.pulse(second, claim, req));
+        save(f, new TaskCommand(UUID.randomUUID(), task.id(), ready("Corrected", List.of())));
+        status(HttpStatus.CONFLICT, () -> controller.pulse(first, claim, req));
+        controller.disconnect(first, req);
     }
 
     @Test void exactVersionsOwnResultsCorrectionsPatchAndDecisions() throws Exception {

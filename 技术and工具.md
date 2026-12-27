@@ -127,7 +127,7 @@ Vitest + Playwright
 |---|---|---|
 | Java | JDK 21 LTS | 已有经验、虚拟线程、长期支持 |
 | Maven | 3.9.x + Maven Wrapper | 构建可复现，不依赖开发机全局版本 |
-| Spring Boot | 4.1.0 | 当前稳定版本 |
+| Spring Boot | 4.1.4 | 项目父 POM 使用的版本 |
 | Spring AI | 2.0.0 | 当前稳定版本，支持 Tool、VectorStore、ETL、MCP |
 | PostgreSQL | 18.x 当前小版本 | 官方支持到 2030 年 |
 | pgvector | 0.8.2 | 支持 PostgreSQL 18，具备 HNSW 和过滤能力 |

@@ -22,6 +22,27 @@ jobs:
       - run: python -m pip install -r scripts/remote_executor/requirements.txt
       - run: python -X utf8 -m unittest discover -s scripts/tests
 
+  windows-package:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r scripts/remote_executor/requirements.txt "pyinstaller>=6,<7"
+      - name: Build and self-test the portable client and installer
+        shell: pwsh
+        run: |
+          $nsis = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
+          if (!(Test-Path -LiteralPath $nsis)) {
+            choco install nsis -y --no-progress
+            if ($LASTEXITCODE) { throw "NSIS installation failed" }
+          }
+          ./scripts/remote_executor/package.ps1 -Output "$env:RUNNER_TEMP/desktop" -MakeNsis $nsis
+          if (!(Test-Path "$env:RUNNER_TEMP/desktop/SHA256SUMS")) { throw "Missing desktop checksums" }
+
   backend:
     runs-on: ubuntu-latest
     services:
@@ -121,7 +142,17 @@ jobs:
           context: .
           file: ${{ matrix.dockerfile }}
           push: ${{ github.event_name == 'push' }}
-          tags: ${{ steps.meta.outputs.tags }}
+          load: ${{ github.event_name == 'pull_request' }}
+          tags: ${{ github.event_name == 'pull_request' && format('insightops-{0}:review', matrix.name) || steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+      - name: Check the candidate image before publication
+        if: github.event_name == 'pull_request'
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: insightops-${{ matrix.name }}:review
+          format: table
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
